@@ -56,6 +56,11 @@ pub using @types {
   type ResourceContents,
   type ResourceData,
   type ResourceLinkData,
+  type SkillResource,
+  type SkillManifest,
+  type Skill,
+  type ListSkillsResult,
+  type GetSkillResult,
 }
 
 ///|

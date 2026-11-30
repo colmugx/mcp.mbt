@@ -18,8 +18,9 @@ let server = @mcp.MCPServer::MCPServer("demo", "1.0.0").with_skill(
 ```
 
 After discovery, clients can call `supports_skills()`, `list_skills()` and
-`get_skill(uri)`. List and get return the full JSON result to preserve
-frontmatter, cache hints, metadata, and manifests. Read files with the existing
+`get_skill(uri)`. List and get return typed `ListSkillsResult` and `GetSkillResult` values,
+with `SkillManifest::Static` and `SkillManifest::Dynamic`, preserving
+frontmatter, cache hints, metadata, and open fields. Read files with the existing
 `read_resource(uri)`.
 
 Scope: static text files, single-page catalog, conventional skill:// URI
