@@ -139,15 +139,26 @@ test "maybe_store_server_info stores serverInfo from result _meta" {
 test "skills: directory reads require the explicit capability setting" {
   let client = logic_client()
   assert_false(client.supports_directory_read())
-  for value in [Json::empty_object(), { "directoryRead": false }, { "directoryRead": "true" }] {
-    client.server_capabilities = Some(@types.ServerCapabilities::new(
-      extensions=Map::from_array([("io.modelcontextprotocol/skills", value)]),
-    ))
+  for
+    value in [
+      Json::empty_object(),
+      { "directoryRead": false },
+      { "directoryRead": "true" },
+    ] {
+    client.server_capabilities = Some(
+      @types.ServerCapabilities::new(
+        extensions=Map::from_array([("io.modelcontextprotocol/skills", value)]),
+      ),
+    )
     assert_true(client.supports_skills())
     assert_false(client.supports_directory_read())
   }
-  client.server_capabilities = Some(@types.ServerCapabilities::new(
-    extensions=Map::from_array([("io.modelcontextprotocol/skills", { "directoryRead": true })]),
-  ))
+  client.server_capabilities = Some(
+    @types.ServerCapabilities::new(
+      extensions=Map::from_array([
+        ("io.modelcontextprotocol/skills", { "directoryRead": true }),
+      ]),
+    ),
+  )
   assert_true(client.supports_directory_read())
 }

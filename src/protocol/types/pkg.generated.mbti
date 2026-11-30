@@ -364,6 +364,16 @@ pub fn GetPromptResult::to_repr(Self) -> @debug.Repr
 pub impl @json.ToJson for GetPromptResult
 
 #derive(Eq, @debug.Debug)
+pub(all) struct GetSkillResult {
+  skill : Skill
+  metadata : ResultMetadata
+}
+pub fn GetSkillResult::equal(Self, Self) -> Bool
+pub fn GetSkillResult::from_json(@json.Json) -> Self raise MCPError
+pub fn GetSkillResult::not_equal(Self, Self) -> Bool
+pub fn GetSkillResult::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Icon {
   src : String
   mime_type : String?
@@ -453,6 +463,17 @@ pub fn JsonRpcRequest::equal(Self, Self) -> Bool
 pub fn JsonRpcRequest::from_json(@json.Json) -> Self raise MCPError
 pub fn JsonRpcRequest::not_equal(Self, Self) -> Bool
 pub fn JsonRpcRequest::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ListSkillsResult {
+  skills : Array[Skill]
+  next_cursor : String?
+  metadata : ResultMetadata
+}
+pub fn ListSkillsResult::equal(Self, Self) -> Bool
+pub fn ListSkillsResult::from_json(@json.Json) -> Self raise MCPError
+pub fn ListSkillsResult::not_equal(Self, Self) -> Bool
+pub fn ListSkillsResult::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ModelHint {
@@ -582,6 +603,19 @@ pub fn PromptMessage::not_equal(Self, Self) -> Bool
 pub fn PromptMessage::to_json(Self) -> @json.Json
 pub fn PromptMessage::to_repr(Self) -> @debug.Repr
 pub impl @json.ToJson for PromptMessage
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ReadResourceDirectoryResult {
+  resources : Array[ResourceDefinition]
+  next_cursor : String?
+  metadata : ResultMetadata
+}
+pub fn ReadResourceDirectoryResult::equal(Self, Self) -> Bool
+pub fn ReadResourceDirectoryResult::from_json(@json.Json) -> Self raise MCPError
+pub fn ReadResourceDirectoryResult::not_equal(Self, Self) -> Bool
+pub fn ReadResourceDirectoryResult::to_json(Self) -> @json.Json
+pub fn ReadResourceDirectoryResult::to_repr(Self) -> @debug.Repr
+pub impl @json.ToJson for ReadResourceDirectoryResult
 
 #derive(@debug.Debug)
 pub(all) enum RequestId {
@@ -860,6 +894,49 @@ pub(all) struct ServerInfo {
 pub fn ServerInfo::equal(Self, Self) -> Bool
 pub fn ServerInfo::not_equal(Self, Self) -> Bool
 pub fn ServerInfo::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Skill {
+  uri : String
+  frontmatter : Map[String, @json.Json]
+  resources : SkillManifest
+  meta : Map[String, @json.Json]?
+  extra_fields : Map[String, @json.Json]
+}
+pub fn Skill::check_limits(Self) -> Unit raise MCPError
+pub fn Skill::equal(Self, Self) -> Bool
+pub fn Skill::from_json(@json.Json) -> Self raise MCPError
+pub fn Skill::not_equal(Self, Self) -> Bool
+pub fn Skill::resource(Self, String) -> SkillResource raise MCPError
+pub fn Skill::to_json(Self) -> @json.Json
+pub fn Skill::to_repr(Self) -> @debug.Repr
+pub fn Skill::verify_frontmatter(Self, @json.Json) -> Unit raise MCPError
+pub impl @json.ToJson for Skill
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SkillManifest {
+  Static(Array[SkillResource])
+  Dynamic
+}
+pub fn SkillManifest::equal(Self, Self) -> Bool
+pub fn SkillManifest::not_equal(Self, Self) -> Bool
+pub fn SkillManifest::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SkillResource {
+  uri : String
+  digest : String
+  size : JsonInteger
+  extra_fields : Map[String, @json.Json]
+}
+pub fn SkillResource::equal(Self, Self) -> Bool
+pub fn SkillResource::from_bytes(String, Bytes) -> Self
+pub fn SkillResource::from_json(@json.Json) -> Self raise MCPError
+pub fn SkillResource::not_equal(Self, Self) -> Bool
+pub fn SkillResource::to_json(Self) -> @json.Json
+pub fn SkillResource::to_repr(Self) -> @debug.Repr
+pub fn SkillResource::verify(Self, ResourceContents) -> Bytes raise MCPError
+pub impl @json.ToJson for SkillResource
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SubscriptionNotificationKind {

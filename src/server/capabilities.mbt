@@ -82,7 +82,11 @@ pub fn MCPServer::with_prompts(
 pub fn MCPServer::capabilities(self : MCPServer) -> @types.ServerCapabilities {
   @types.ServerCapabilities::new(
     extensions?=if self.skills_are_enabled() {
-      Some(Map::from_array([("io.modelcontextprotocol/skills", { "directoryRead": true })]))
+      Some(
+        Map::from_array([
+          ("io.modelcontextprotocol/skills", { "directoryRead": true }),
+        ]),
+      )
     } else {
       None
     },

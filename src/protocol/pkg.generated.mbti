@@ -65,6 +65,8 @@ pub using @types {type ElicitationValue}
 
 pub using @types {type GetPromptResult}
 
+pub using @types {type GetSkillResult}
+
 pub using @types {type Icon}
 
 pub using @types {type IconTheme}
@@ -72,6 +74,8 @@ pub using @types {type IconTheme}
 pub using @types {type JsonRpcRequest}
 
 pub using @core {type JsonSchema}
+
+pub using @types {type ListSkillsResult}
 
 pub using @types {type MCPError}
 
@@ -92,6 +96,8 @@ pub using @types {type PromptCapabilities}
 pub using @types {type PromptDefinition}
 
 pub using @types {type PromptMessage}
+
+pub using @types {type ReadResourceDirectoryResult}
 
 pub using @types {type ResourceCapabilities}
 
@@ -126,6 +132,12 @@ pub using @types {type SamplingMessage}
 pub using @types {type ServerCapabilities}
 
 pub using @types {type ServerInfo}
+
+pub using @types {type Skill}
+
+pub using @types {type SkillManifest}
+
+pub using @types {type SkillResource}
 
 pub using @types {type ToolAnnotations}
 

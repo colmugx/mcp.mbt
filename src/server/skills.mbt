@@ -14,7 +14,7 @@ fn valid_skill_path(path : String) -> Bool {
 
 ///|
 fn valid_skill_name(name : String) -> Bool {
-  name.length() <= 64 && (name =~ re"^[a-z0-9]+(-[a-z0-9]+)*$")
+  name.length() <= 64 && name =~ re"^[a-z0-9]+(-[a-z0-9]+)*$"
 }
 
 ///|
@@ -30,10 +30,15 @@ pub fn MCPServer::with_skill(
   files : Array[(String, String, String)],
   directories~ : Array[String] = [],
 ) -> MCPServer raise @types.MCPError {
-  guard frontmatter is { "name": String(name), "description": String(description), .. } else {
-    raise @types.InvalidParams("Skill frontmatter requires name and description")
+  guard frontmatter
+    is { "name": String(name), "description": String(description), .. } else {
+    raise @types.InvalidParams(
+      "Skill frontmatter requires name and description",
+    )
   }
-  if !valid_skill_name(name) || description == "" || description.length() > 1024 ||
+  if !valid_skill_name(name) ||
+    description == "" ||
+    description.length() > 1024 ||
     !valid_skill_path(skill_path) ||
     !(skill_path == name || skill_path.has_suffix("/" + name)) {
     raise @types.InvalidParams("Invalid skill name, path or description")
@@ -59,7 +64,8 @@ pub fn MCPServer::with_skill(
   let mut total = 0
   for (path, mime_type, text) in files {
     let file_uri = root + path
-    if !valid_skill_path(path) || seen.contains(path) ||
+    if !valid_skill_path(path) ||
+      seen.contains(path) ||
       self.resource_registry.resources.contains(file_uri) {
       raise @types.InvalidParams("Invalid or duplicate skill file: " + path)
     }
@@ -91,7 +97,9 @@ pub fn MCPServer::with_skill(
   for directory_uri, _ in directory_defs {
     match self.resource_registry.resources.get(directory_uri) {
       Some(existing) if existing.definition.mime_type != Some("inode/directory") =>
-        raise @types.InvalidParams("Directory conflicts with existing resource: " + directory_uri)
+        raise @types.InvalidParams(
+          "Directory conflicts with existing resource: " + directory_uri,
+        )
       _ => ()
     }
   }
@@ -103,9 +111,15 @@ pub fn MCPServer::with_skill(
   // Validate the entire tree before mutating either registry.
   for directory_uri, definition in directory_defs {
     if !self.resource_registry.resources.contains(directory_uri) {
-      ignore(self.resource_definition(definition, (_context, _params) => {
-        Err(@types.InvalidParams("Use resources/directory/read for " + directory_uri))
-      }))
+      ignore(
+        self.resource_definition(definition, (_context, _params) => {
+          Err(
+            @types.InvalidParams(
+              "Use resources/directory/read for " + directory_uri,
+            ),
+          )
+        }),
+      )
     }
   }
   for (path, mime_type, text) in files {
@@ -113,9 +127,11 @@ pub fn MCPServer::with_skill(
     let file_name = if path == "SKILL.md" { name } else { path }
     let file_description = if path == "SKILL.md" { description } else { "" }
     let mime_type = if path == "SKILL.md" { "text/markdown" } else { mime_type }
-    ignore(self.resource(file_uri, file_name, file_description, mime_type, _context => {
-      Ok(@types.ResourceReadResult::text(text, uri=file_uri, mime_type~))
-    }))
+    ignore(
+      self.resource(file_uri, file_name, file_description, mime_type, _context => {
+        Ok(@types.ResourceReadResult::text(text, uri=file_uri, mime_type~))
+      }),
+    )
   }
   self.skill_entries.set(uri, entry)
   self
@@ -137,8 +153,11 @@ fn handle_skills_list(
   let entries = server.skill_entries.to_array()
   entries.sort_by(fn(a, b) { a.0.compare(b.0) })
   jsonrpc_cacheable_success_str(
-    server, id, { "skills": Json::array(entries.map(fn(entry) { entry.1.to_json() })) },
-    60000, "public",
+    server,
+    id,
+    { "skills": Json::array(entries.map(fn(entry) { entry.1.to_json() })) },
+    60000,
+    "public",
   )
 }
 
@@ -152,7 +171,14 @@ fn handle_skills_get(
     return jsonrpc_error_str(id, -32602, "Missing 'uri' parameter")
   }
   match server.skill_entries.get(uri) {
-    Some(skill) => jsonrpc_cacheable_success_str(server, id, { "skill": skill.to_json() }, 60000, "public")
+    Some(skill) =>
+      jsonrpc_cacheable_success_str(
+        server,
+        id,
+        { "skill": skill.to_json() },
+        60000,
+        "public",
+      )
     None => jsonrpc_error_str(id, -32602, "No skill is served at " + uri)
   }
 }

@@ -4,7 +4,8 @@ pub fn MCPClient::supports_skills(self : MCPClient) -> Bool {
   match self.server_capabilities {
     Some(capabilities) =>
       match capabilities.extensions {
-        Some(extensions) => extensions.contains("io.modelcontextprotocol/skills")
+        Some(extensions) =>
+          extensions.contains("io.modelcontextprotocol/skills")
         None => false
       }
     None => false
@@ -18,7 +19,9 @@ async fn MCPClient::send_skill_request(
   params : Map[String, Json],
 ) -> Json {
   if self.backend is Legacy(_) || !self.supports_skills() {
-    raise @types.MethodNotFound("Server has not advertised the Skills extension")
+    raise @types.MethodNotFound(
+      "Server has not advertised the Skills extension",
+    )
   }
   let id = self.next_request_id()
   params.set("_meta", self.request_meta())
@@ -44,7 +47,9 @@ pub async fn MCPClient::list_skills(
   if cursor != "" {
     params.set("cursor", Json::string(cursor))
   }
-  @types.ListSkillsResult::from_json(self.send_skill_request("skills/list", params))
+  @types.ListSkillsResult::from_json(
+    self.send_skill_request("skills/list", params),
+  )
 }
 
 ///|
@@ -86,8 +91,8 @@ pub fn MCPClient::supports_directory_read(self : MCPClient) -> Bool {
     Some(capabilities) =>
       match capabilities.extensions {
         Some(extensions) =>
-          extensions.get("io.modelcontextprotocol/skills") is
-            Some({ "directoryRead": True, .. })
+          extensions.get("io.modelcontextprotocol/skills")
+          is Some({ "directoryRead": True, .. })
         None => false
       }
     None => false

@@ -63,6 +63,7 @@ pub struct MCPServer {
   registry : ToolRegistry
   resource_registry : ResourceRegistry
   prompt_registry : PromptRegistry
+  skill_entries : Map[String, @types.Skill]
   completion_registry : CompletionRegistry?
   tools_enabled : Bool?
   resources_enabled : Bool?
@@ -103,6 +104,7 @@ pub fn MCPServer::with_request_state_codec(Self, AesGcmStateCodec) -> Self
 pub fn[T : @resource.Resource] MCPServer::with_resource(Self, T) -> Self
 pub fn[T : @resource.ResourceMRTR] MCPServer::with_resource_mrtr(Self, T) -> Self
 pub fn MCPServer::with_resources(Self, enabled? : Bool) -> Self
+pub fn MCPServer::with_skill(Self, String, @json.Json, Array[(String, String, String)], directories? : Array[String]) -> Self raise @types.MCPError
 pub fn MCPServer::with_title(Self, String) -> Self
 pub fn[T : @tool.Tool] MCPServer::with_tool(Self, T) -> Self raise @types.MCPError
 pub fn MCPServer::with_tools(Self, enabled? : Bool) -> Self

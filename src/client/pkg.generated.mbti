@@ -106,9 +106,11 @@ pub async fn MCPClient::connect_stdio(cmd~ : String, args? : Array[String], name
 pub async fn MCPClient::discover(Self) -> @types.ServerCapabilities
 pub async fn MCPClient::discover_result(Self) -> @types.DiscoverResult
 pub async fn MCPClient::get_prompt(Self, String, arguments? : String) -> @types.GetPromptResult
+pub async fn MCPClient::get_skill(Self, String) -> @types.GetSkillResult
 pub async fn MCPClient::list_prompts(Self, cursor? : String) -> ListPromptsResult
 pub async fn MCPClient::list_resource_templates(Self, cursor? : String) -> ListResourceTemplatesResult
 pub async fn MCPClient::list_resources(Self, cursor? : String) -> ListResourcesResult
+pub async fn MCPClient::list_skills(Self, cursor? : String) -> @types.ListSkillsResult
 pub async fn MCPClient::list_tools(Self, cursor? : String) -> ListToolsResult
 pub fn MCPClient::listen(Self, filter? : ListenFilter, handler~ : (@json.Json) -> Unit, group~ : @async.TaskGroup) -> String raise @types.MCPError
 pub fn MCPClient::next_request_id(Self) -> Int32
@@ -117,8 +119,12 @@ pub fn MCPClient::on_notification(Self, NotificationHandlers) -> Self
 pub fn MCPClient::on_roots(Self, () -> Result[Array[@types.Root], @types.MCPError]) -> Self
 pub fn MCPClient::on_sampling(Self, (@json.Json) -> Result[@types.CreateMessageResult, @types.MCPError], capabilities? : @types.SamplingCapabilities) -> Self
 pub async fn MCPClient::read_resource(Self, String) -> ReadResourceResult
+pub async fn MCPClient::read_resource_directory(Self, String, cursor? : String) -> @types.ReadResourceDirectoryResult
+pub async fn MCPClient::read_skill_resource(Self, @types.Skill, String) -> Bytes
 pub async fn MCPClient::run(Self, @async.TaskGroup) -> Unit
 pub fn MCPClient::set_legacy_mode(Self, Bool) -> Self
+pub fn MCPClient::supports_directory_read(Self) -> Bool
+pub fn MCPClient::supports_skills(Self) -> Bool
 pub fn MCPClient::with_capabilities(Self, @types.ClientCapabilities) -> Self raise @types.MCPError
 
 pub struct MCPHost {

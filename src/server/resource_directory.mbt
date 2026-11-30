@@ -8,9 +8,10 @@ fn collect_skill_directories(
     (re"^[^/]+" as segment, after=rest) => {
       let name = segment.to_owned()
       let uri = prefix + name
-      definitions.set(uri, @types.ResourceDefinition::new(
-        uri, name, mime_type="inode/directory",
-      ))
+      definitions.set(
+        uri,
+        @types.ResourceDefinition::new(uri, name, mime_type="inode/directory"),
+      )
       if rest.length() > 0 {
         collect_skill_directories(rest[1:], uri + "/", definitions)
       }
@@ -34,7 +35,7 @@ fn ResourceRegistry::read_directory(
   for _, child in self.resources {
     let definition = child.definition
     if definition.uri.has_prefix(prefix) &&
-      (definition.uri[prefix.length():] =~ re"^[^/]+$") {
+      definition.uri[prefix.length():] =~ re"^[^/]+$" {
       children.push(definition)
     }
   }
@@ -53,7 +54,9 @@ fn handle_resource_directory_read(
   }
   // Like resources/list, the in-memory registry returns a single page.
   if fields.contains("cursor") {
-    return jsonrpc_error_str(id, -32602, "Invalid resources/directory/read cursor")
+    return jsonrpc_error_str(
+      id, -32602, "Invalid resources/directory/read cursor",
+    )
   }
   let children = server.resource_registry.read_directory(uri) catch {
     error => return jsonrpc_error_from(id, error)
@@ -61,7 +64,9 @@ fn handle_resource_directory_read(
   jsonrpc_cacheable_success_str(
     server,
     id,
-    { "resources": Json::array(children.map(@types.ResourceDefinition::to_json)) },
+    {
+      "resources": Json::array(children.map(@types.ResourceDefinition::to_json)),
+    },
     60000,
     "public",
   )
