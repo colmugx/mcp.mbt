@@ -5,40 +5,16 @@ fn MCPServer::skills_are_enabled(self : MCPServer) -> Bool {
 
 ///|
 fn valid_skill_path(path : String) -> Bool {
-  let mut segment = ""
-  for c in path {
-    if c == '/' {
-      if segment == "" || segment == "." || segment == ".." {
-        return false
-      }
-      segment = ""
-    } else {
-      if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
-        return false
-      }
-      segment = segment + c.to_string()
-    }
+  lexmatch path {
+    re"(^|/)[.]{1,2}(/|$)" => false
+    re"^[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$" => true
+    _ => false
   }
-  segment != "" && segment != "." && segment != ".."
 }
 
 ///|
 fn valid_skill_name(name : String) -> Bool {
-  if name == "" || name.length() > 64 || name.has_prefix("-") || name.has_suffix("-") {
-    return false
-  }
-  let mut previous_dash = false
-  for c in name {
-    if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
-      return false
-    }
-    if c == '-' && previous_dash {
-      return false
-    }
-    previous_dash = c == '-'
-  }
-  true
+  name.length() <= 64 && (name =~ re"^[a-z0-9]+(-[a-z0-9]+)*$")
 }
 
 ///|
@@ -69,7 +45,7 @@ pub fn MCPServer::with_skill(
     raise @types.InvalidParams("Skill already registered: " + uri)
   }
   let manifest : Array[Json] = []
-  let seen : Map[String, Unit] = {}
+  let seen : Map[String, Unit] = Map([])
   let mut total = 0
   for (path, _mime_type, text) in files {
     let file_uri = root + path

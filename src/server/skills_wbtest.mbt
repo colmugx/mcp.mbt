@@ -35,3 +35,55 @@ async test "skills: static catalog advertises capability and serves exact bytes"
   }
   assert_false(server.with_resources(enabled=false).skills_are_enabled())
 }
+
+///|
+test "skills: lexical path validation" {
+  for path in ["SKILL.md", "references/a-b_2.txt", ".hidden", "...", "a/.../b", "a..b", "a/b/c"] {
+    assert_true(valid_skill_path(path))
+  }
+  for path in ["", ".", "..", "../a", "a/..", "a/./b", "a/../b", "/a", "a/", "a//b", "a\\b", "a%2fb", "a?b", "a#b", "a\n", "a b", "中文"] {
+    assert_false(valid_skill_path(path))
+  }
+}
+
+///|
+test "skills: lexical name validation" {
+  for name in ["a", "demo", "demo-2", "a-b-c", "123"] {
+    assert_true(valid_skill_name(name))
+  }
+  for name in ["", "-a", "a-", "a--b", "Demo", "a_b", "a/b", "a\n", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] {
+    assert_false(valid_skill_name(name))
+  }
+  assert_true(valid_skill_name("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+}
+
+///|
+async test "skills: public RPC dispatch and registration rejection are atomic" {
+  let server = MCPServer::MCPServer("test", "1")
+  let disabled = @json.parse(server.handle_request(capability_request("skills/list")))
+  assert_eq(json_get(json_get(disabled, "error"), "code"), Json::number(-32601))
+  let frontmatter : Json = { "name": "demo", "description": "Demo", "license": "MIT" }
+  for path in ["../escape.txt", "/absolute.txt", "x/../escape.txt", "x//a", "a%2fb"] {
+    try server.with_skill("demo", frontmatter, [
+      ("SKILL.md", "text/markdown", "---\nname: demo\ndescription: Demo\nlicense: MIT\n---\n"),
+      (path, "text/plain", "bad"),
+    ]) catch {
+      @types.InvalidParams(_) => ()
+      e => raise e
+    } noraise {
+      _ => fail("Unsafe skill path accepted")
+    }
+    assert_true(server.resource_registry.resources.is_empty())
+    assert_false(server.skills_are_enabled())
+  }
+  let server = server.with_skill("demo", frontmatter, [
+    ("SKILL.md", "text/markdown", "---\nname: demo\ndescription: Demo\nlicense: MIT\n---\n"),
+  ])
+  let result = parse_result(server.handle_request(capability_request("skills/list")))
+  guard result is { "skills": Array([{ "frontmatter": actual, .. }]), .. } else {
+    fail("Missing skill via public dispatch")
+  }
+  assert_eq(actual, frontmatter)
+  let result = parse_result(server.handle_request(capability_request("server/discover")))
+  assert_eq(json_get(result, "capabilities"), server.capabilities().to_json())
+}
