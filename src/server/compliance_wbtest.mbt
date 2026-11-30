@@ -694,20 +694,17 @@ test "compliance: notifications/cancelled shape carries requestId and reason" {
 
 ///|
 test "compliance: inbound notification is routed away from the request path" {
-  // A message with method but no id is a notification (must not be answered).
   assert_true(
-    is_notification_message(
-      "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":\"7\"}}",
-    ),
+    is_notification_json({
+      "jsonrpc": "2.0",
+      "method": "notifications/cancelled",
+      "params": { "requestId": "7" },
+    }),
   )
-  // A request (has id) is not a notification.
   assert_false(
-    is_notification_message(
-      "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}",
-    ),
+    is_notification_json({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" }),
   )
-  // Malformed JSON is not treated as a notification.
-  assert_false(is_notification_message("not json"))
+  assert_false(is_notification_json({ "jsonrpc": "2.0", "result": {} }))
 }
 
 ///|
@@ -1206,8 +1203,8 @@ test "compliance: cancelled subscription stops without a final response" {
     "jsonrpc": Json::string("2.0"),
     "method": Json::string("notifications/cancelled"),
     "params": Json::object({ "requestId": Json::number(7.0) }),
-  }).stringify()
-  server.handle_inbound_notification(notif)
+  })
+  server.handle_inbound_parsed_notification(notif)
   assert_true(sub.cancellation_token.is_cancelled())
   assert_true(queue.try_get() is None)
   assert_true(server.subscriptions.get(@types.RequestId::Int(7).key()) is None)

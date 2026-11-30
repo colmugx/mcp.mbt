@@ -207,7 +207,7 @@ pub async fn HttpTransport::start(
             conn.send_response(400, "Bad Request", extra_headers={
               "Content-Type": "application/json",
             })
-            conn.text.write_string(jsonrpc_error_body(error, body=message))
+            conn.text.write_string(jsonrpc_error_body(error, id=None))
             conn.end_response()
             return
           }
@@ -225,23 +225,24 @@ pub async fn HttpTransport::start(
               @types.InvalidRequest(
                 "HTTP POST body must be a single JSON-RPC request or notification",
               ),
-              body=message,
+              id=request_id_from_json(parsed),
             ),
           )
           conn.end_response()
           return
         }
         let is_notif = is_notification(parsed)
-        match self.validate_request_headers(req, parsed, message, is_notif~) {
-          Err(err_response) => {
+        self.validate_request_headers(req, parsed, is_notif~) catch {
+          error => {
             conn.send_response(400, "Bad Request", extra_headers={
               "Content-Type": "application/json",
             })
-            conn.text.write_string(err_response)
+            conn.text.write_string(
+              jsonrpc_error_body(error, id=request_id_from_json(parsed)),
+            )
             conn.end_response()
             return
           }
-          Ok(_) => ()
         }
         let reply_queue = @async.Queue(kind=Blocking(1))
         let cancellation_token = @runtime.CancellationToken::new()
@@ -356,9 +357,7 @@ pub async fn HttpTransport::start(
 }
 
 ///|
-/// Validate the 2026-07-28 Streamable HTTP request-metadata headers against
-/// the JSON-RPC body. Returns `Err(json_rpc_error_string)` (a complete
-/// JSON-RPC error response body) on mismatch, `Ok(())` otherwise.
+/// Validate Streamable HTTP request metadata against the decoded JSON-RPC body.
 ///
 /// Checked per spec basic/transports/streamable-http#server-validation:
 /// - `MCP-Protocol-Version` present, equals the server's supported version,
@@ -376,16 +375,13 @@ pub async fn HttpTransport::start(
 /// Header/value failures return `HeaderMismatch` (-32020) except for an
 /// unsupported protocol version, which returns `UnsupportedProtocolVersion`
 /// (-32022). A missing or ill-typed required `_meta` field returns
-/// `InvalidParams` (-32602). Every error body echoes the request `id` when
-/// it can be read from the body; the caller maps all of these to HTTP 400.
+/// `InvalidParams` (-32602). The caller maps these errors to HTTP 400.
 fn HttpTransport::validate_request_headers(
   self : HttpTransport,
   req : @http.RequestHeader,
   json : Json,
-  body : String,
   is_notif~ : Bool,
-) -> Result[Unit, String] {
-  ignore(self)
+) -> Unit raise @types.MCPError {
   let body_method = if json is Object(obj) {
     match obj.get("method") {
       Some(String(m)) => m
@@ -400,97 +396,40 @@ fn HttpTransport::validate_request_headers(
   let body_pv = extract_meta_string(
     json, "io.modelcontextprotocol/protocolVersion",
   )
-  match req.headers.get("mcp-protocol-version") {
-    Some(h) => {
-      if h != @types.ProtocolVersion {
-        return Err(unsupported_protocol_version_error(h, body~))
-      }
-      match body_pv {
-        Some(bpv) =>
-          if h != bpv {
-            return Err(
-              header_mismatch_error(
-                "MCP-Protocol-Version header '" +
-                h +
-                "' does not match body '" +
-                bpv +
-                "'",
-                body~,
-              ),
-            )
-          }
-        None => ()
-      }
-    }
-    None =>
-      return Err(
-        header_mismatch_error(
-          "missing required MCP-Protocol-Version header",
-          body~,
-        ),
-      )
+  guard req.headers.get("mcp-protocol-version") is Some(version) else {
+    raise @types.HeaderMismatch("missing required MCP-Protocol-Version header")
+  }
+  if version != @types.ProtocolVersion {
+    raise unsupported_protocol_version(version)
+  }
+  if body_pv is Some(bpv) && version != bpv {
+    raise @types.HeaderMismatch(
+      "MCP-Protocol-Version header '\{version}' does not match body '\{bpv}'",
+    )
   }
   // Method header is required only for requests. Notification POSTs do not
   // carry method-header requirements in this revision of the spec.
   if !is_notif {
-    match req.headers.get("mcp-method") {
-      Some(h) =>
-        if h != body_method {
-          return Err(
-            header_mismatch_error(
-              "Mcp-Method header '" +
-              h +
-              "' does not match body method '" +
-              body_method +
-              "'",
-              body~,
-            ),
-          )
-        }
-      None =>
-        return Err(
-          header_mismatch_error("missing required Mcp-Method header", body~),
-        )
+    guard req.headers.get("mcp-method") is Some(header_method) else {
+      raise @types.HeaderMismatch("missing required Mcp-Method header")
     }
-  }
-  // Mcp-Name for the three name-bearing methods (requests only).
-  if !is_notif {
-    match body_method {
-      "tools/call" | "prompts/get" =>
-        match req.headers.get("mcp-name") {
-          Some(h) => {
-            let body_name = extract_body_string(json, "params", "name")
-            match validate_name_header(h, body_name, body~) {
-              Err(e) => return Err(e)
-              Ok(_) => ()
-            }
-          }
-          None =>
-            return Err(
-              header_mismatch_error(
-                "missing required Mcp-Name header for " + body_method,
-                body~,
-              ),
-            )
-        }
-      "resources/read" =>
-        match req.headers.get("mcp-name") {
-          Some(h) => {
-            let body_uri = extract_body_string(json, "params", "uri")
-            match validate_name_header(h, body_uri, body~) {
-              Err(e) => return Err(e)
-              Ok(_) => ()
-            }
-          }
-          None =>
-            return Err(
-              header_mismatch_error(
-                "missing required Mcp-Name header for resources/read",
-                body~,
-              ),
-            )
-        }
-      _ => ()
+    if header_method != body_method {
+      raise @types.HeaderMismatch(
+        "Mcp-Method header '\{header_method}' does not match body method '\{body_method}'",
+      )
+    }
+    let name_field = match body_method {
+      "tools/call" | "prompts/get" => Some("name")
+      "resources/read" => Some("uri")
+      _ => None
+    }
+    if name_field is Some(field) {
+      guard req.headers.get("mcp-name") is Some(name) else {
+        raise @types.HeaderMismatch(
+          "missing required Mcp-Name header for " + body_method,
+        )
+      }
+      validate_name_header(name, extract_body_string(json, "params", field))
     }
   }
   if !is_notif && body_method == "tools/call" {
@@ -513,7 +452,7 @@ fn HttpTransport::validate_request_headers(
             }
             match validate_tool_parameter_headers(schema, arguments, headers) {
               Ok(_) => ()
-              Err(reason) => return Err(header_mismatch_error(reason, body~))
+              Err(reason) => raise @types.HeaderMismatch(reason)
             }
           }
           None => ()
@@ -530,48 +469,34 @@ fn HttpTransport::validate_request_headers(
   // when the field is absent or not a string.
   if !is_notif {
     if body_pv is None {
-      return Err(
-        invalid_params_error(
-          "Missing required _meta field: io.modelcontextprotocol/protocolVersion",
-          body~,
-        ),
+      raise @types.InvalidParams(
+        "Missing required _meta field: io.modelcontextprotocol/protocolVersion",
       )
     }
     if !(extract_meta_field(json, "io.modelcontextprotocol/clientCapabilities")
       is Some(Object(_))) {
-      return Err(
-        invalid_params_error(
-          "Missing required _meta field: io.modelcontextprotocol/clientCapabilities",
-          body~,
-        ),
+      raise @types.InvalidParams(
+        "Missing required _meta field: io.modelcontextprotocol/clientCapabilities",
       )
     }
   }
-  Ok(())
 }
 
 ///|
 /// Validate an `Mcp-Name` header value: decode Base64 sentinels, reject
 /// invalid characters in plain values, and compare with the body value.
-/// `body` is the raw request body, used to echo the request `id` in error
-/// responses.
 fn validate_name_header(
   header_value : String,
   body_value : String?,
-  body~ : String,
-) -> Result[Unit, String] {
+) -> Unit raise @types.MCPError {
   let expected = body_value.unwrap_or("")
   let decoded = match decode_mirrored_header(header_value) {
     Ok(value) => value
-    Err(reason) =>
-      return Err(header_mismatch_error("Mcp-Name: " + reason, body~))
+    Err(reason) => raise @types.HeaderMismatch("Mcp-Name: " + reason)
   }
   if decoded != expected {
-    return Err(
-      header_mismatch_error("Mcp-Name header does not match body value", body~),
-    )
+    raise @types.HeaderMismatch("Mcp-Name header does not match body value")
   }
-  Ok(())
 }
 
 ///|

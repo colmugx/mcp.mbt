@@ -290,18 +290,3 @@ test "decoded request envelope preserves string parser semantics" {
     )
   }
 }
-
-///|
-test "decoded notification classification preserves string notification path" {
-  for
-    message in [
-      "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}",
-      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"notifications/cancelled\"}",
-      "{\"jsonrpc\":\"2.0\",\"result\":{}}",
-    ] {
-    assert_eq(
-      is_notification_json(@validation.parse_json(message)),
-      is_notification_message(message),
-    )
-  }
-}

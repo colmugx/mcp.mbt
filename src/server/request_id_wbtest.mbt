@@ -81,26 +81,22 @@ async test "server active-id ownership and cancellation use exact typed numeric 
         @validation.parse_json(duplicate.get())
         is { "error": { "code": Number(-32600, ..), .. }, .. },
       )
-      server.handle_inbound_notification(
-        "{\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":9007199254740993.1}}",
-        scope="peer",
-      )
+      let cancel = literal => {
+        let message = "{\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":\{literal}}}"
+        server.handle_server_request(
+          { message, reply: replies, },
+          group,
+          scope="peer",
+        )
+      }
+      cancel("9007199254740993.1")
       assert_eq(server.active_requests.length(), 3)
-      server.handle_inbound_notification(
-        "{\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":\"9007199254740993\"}}",
-        scope="peer",
-      )
+      cancel("\"9007199254740993\"")
       assert_eq(stopped.get(), "\"9007199254740993\"")
-      server.handle_inbound_notification(
-        "{\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":90071992547409930e-1}}",
-        scope="peer",
-      )
+      cancel("90071992547409930e-1")
       assert_eq(stopped.get(), "9007199254740993")
       assert_eq(server.active_requests.length(), 1)
-      server.handle_inbound_notification(
-        "{\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":9007199254740992}}",
-        scope="peer",
-      )
+      cancel("9007199254740992")
       assert_eq(stopped.get(), "9007199254740992")
     })
   })

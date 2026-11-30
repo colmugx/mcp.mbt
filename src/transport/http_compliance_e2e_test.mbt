@@ -53,7 +53,7 @@ async test "e2e/http: compliance: POST without required _meta gets 400 + -32602 
   )
   // The client derives every required header from the body; only `_meta` is
   // absent, so the header checks pass and the _meta gate is what fires.
-  let missing_meta = "{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"ping\",\"params\":{}}"
+  let missing_meta = "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"method\":\"ping\",\"params\":{}}"
   let with_meta = "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}"
   let final_response = "{\"jsonrpc\":\"2.0\",\"id\":42,\"result\":{\"ok\":true}}"
   @async.with_task_group(group => {
@@ -74,12 +74,14 @@ async test "e2e/http: compliance: POST without required _meta gets 400 + -32602 
     catch {
       e =>
         if e is @types.TransportError::HttpError(400, err_body) {
-          let json = @json.parse(err_body) catch { _ => null }
+          let json = @validation.parse_json(err_body)
           if json is Object(obj) {
-            match obj.get("id") {
-              Some(Number(n, ..)) => @debug.assert_eq(n.to_int(), 41)
-              _ => fail("400 body does not echo the request id: \{err_body}")
-            }
+            @debug.assert_eq(
+              @transport.request_id_from_json(json).map(fn(id) {
+                id.stringify()
+              }),
+              Some("9007199254740993"),
+            )
             match obj.get("error") {
               Some(Object(rpc_err)) => {
                 match rpc_err.get("code") {
@@ -102,6 +104,17 @@ async test "e2e/http: compliance: POST without required _meta gets 400 + -32602 
     } noraise {
       _ => fail("missing-_meta POST unexpectedly succeeded")
     }
+    let (status, malformed_body) = origin_probe_post(
+      "http://127.0.0.1:47351/mcp",
+      "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,",
+      origin="http://localhost",
+    )
+    assert_eq(status, 400)
+    let malformed = @validation.parse_json(malformed_body)
+    assert_true(
+      malformed
+      is { "id"? : None, "error": { "code": Number(-32700, ..), .. }, .. },
+    )
     // Compliant POST: reaches the app and returns its response verbatim.
     group.spawn_bg(async fn() { client.send(with_meta) catch { _ => () } })
     match @async.with_timeout_opt(3000, async fn() { client.receive() }) {

@@ -7,7 +7,6 @@ import {
   "colmugx/mcp/transport",
   "colmugx/mcp/runtime",
   "colmugx/mcp/validation",
-  "moonbitlang/core/json",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/async",
   "moonbitlang/core/async/aqueue",
@@ -24,6 +23,7 @@ import {
 import {
   "moonbitlang/core/async",
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
 } for "wbtest"
 
 options(

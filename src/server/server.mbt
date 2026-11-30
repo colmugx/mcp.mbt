@@ -335,23 +335,8 @@ fn is_fast_method(method_name : String) -> Bool {
 }
 
 ///|
-/// A JSON-RPC message with a `method` but no `id` is a notification; the
-/// receiver MUST NOT respond to it (spec basic/index#notifications). Used to
-/// route inbound
-/// notifications (e.g. stdio `notifications/cancelled`) away from the
-/// request path, which would otherwise reject them for the missing `id`.
-fn is_notification_message(message : String) -> Bool {
-  let json = @json.parse(message) catch { _ => return false }
-  is_notification_json(json)
-}
-
-///|
 fn is_notification_json(json : Json) -> Bool {
-  if json is Object(obj) {
-    obj.get("id") is None && obj.get("method") is Some(String(_))
-  } else {
-    false
-  }
+  json is { "id"? : None, "method": String(_), .. }
 }
 
 ///|
@@ -682,18 +667,7 @@ pub async fn MCPServer::close_subscription(
 /// Handle inbound notifications (messages with a method but no id).
 /// `notifications/cancelled` is treated specially when its `requestId` matches
 /// an active subscription: it triggers graceful closure of that subscription.
-/// Other notifications are swallowed as required by JSON-RPC 2.0.
-fn MCPServer::handle_inbound_notification(
-  self : MCPServer,
-  message : String,
-  scope~ : String = "",
-) -> Unit {
-  let json = @validation.parse_json(message) catch { _ => return }
-  self.handle_inbound_parsed_notification(json, scope~)
-}
-
-///|
-/// Notification handler for already-decoded HTTP payloads.
+/// Other notifications do not receive a reply.
 fn MCPServer::handle_inbound_parsed_notification(
   self : MCPServer,
   json : Json,
@@ -746,16 +720,19 @@ async fn MCPServer::handle_server_request(
   principal? : @runtime.Principal,
   cancellation_token~ : @runtime.CancellationToken = @runtime.CancellationToken::new(),
 ) -> Unit {
-  if is_notification_message(request.message) {
-    self.handle_inbound_notification(request.message, scope~)
-    return
+  let parsed = @validation.parse_json(request.message) catch {
+    _ => {
+      if !cancellation_token.is_cancelled() {
+        request.reply.put(jsonrpc_error_str_no_id(-32700, "Parse error")) catch {
+          _ => ()
+        }
+      }
+      return
+    }
   }
-  if cancellation_token.is_cancelled() {
-    return
-  }
-  self.handle_server_request_result(
-    parse_request_message(request.message),
-    request,
+  self.handle_decoded_server_request(
+    parsed,
+    request.reply,
     group,
     scope~,
     principal?,
@@ -774,16 +751,9 @@ async fn MCPServer::handle_decoded_http_request(
   scope~ : String = "",
 ) -> Unit {
   let envelope = decoded.envelope
-  if is_notification_json(decoded.parsed) {
-    self.handle_inbound_parsed_notification(decoded.parsed, scope~)
-    return
-  }
-  if envelope.cancellation_token.is_cancelled() {
-    return
-  }
-  self.handle_server_request_result(
-    parse_decoded_request_message(decoded.parsed),
-    { message: envelope.message, reply: envelope.reply, },
+  self.handle_decoded_server_request(
+    decoded.parsed,
+    envelope.reply,
     group,
     scope~,
     principal?=envelope.principal,
@@ -792,23 +762,28 @@ async fn MCPServer::handle_decoded_http_request(
 }
 
 ///|
-/// Shared runtime dispatch. Both text-based STDIO and decoded HTTP retain
-/// the same error and subscription routing semantics.
-async fn MCPServer::handle_server_request_result(
+async fn MCPServer::handle_decoded_server_request(
   self : MCPServer,
-  parsed : Result[@types.JsonRpcRequest, String],
-  request : ServerRequest,
+  parsed : Json,
+  reply : @aqueue.Queue[String],
   group : @async.TaskGroup,
-  scope~ : String = "",
+  scope~ : String,
   principal? : @runtime.Principal,
-  cancellation_token~ : @runtime.CancellationToken = @runtime.CancellationToken::new(),
+  cancellation_token~ : @runtime.CancellationToken,
 ) -> Unit {
-  match parsed {
-    Err(response) => request.reply.put(response) catch { _ => () }
+  if is_notification_json(parsed) {
+    self.handle_inbound_parsed_notification(parsed, scope~)
+    return
+  }
+  if cancellation_token.is_cancelled() {
+    return
+  }
+  match parse_decoded_request_message(parsed) {
+    Err(response) => reply.put(response) catch { _ => () }
     Ok(parsed_request) => {
       match check_protocol_version(parsed_request.id, parsed_request.params) {
         Some(error_response) => {
-          request.reply.put(error_response) catch {
+          reply.put(error_response) catch {
             _ => ()
           }
           return
@@ -818,18 +793,13 @@ async fn MCPServer::handle_server_request_result(
       if parsed_request.method_name == "subscriptions/listen" {
         self.handle_subscriptions_listen(
           parsed_request,
-          request.reply,
+          reply,
           scope~,
           cancellation_token~,
         )
       } else {
         self.dispatch_runtime_request(
-          parsed_request,
-          request.reply,
-          group,
-          scope,
-          principal,
-          cancellation_token,
+          parsed_request, reply, group, scope, principal, cancellation_token,
         )
       }
     }

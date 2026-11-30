@@ -146,13 +146,11 @@ pub fn request_id_from_body(body : String) -> Json? {
 }
 
 ///|
-/// Serialize a JSON-RPC 2.0 error response body for a transport-level
-/// rejection, echoing the request `id` extracted from `body` when readable.
-fn jsonrpc_error_body(error : @types.MCPError, body~ : String) -> String {
+fn jsonrpc_error_body(error : @types.MCPError, id~ : Json?) -> String {
   let response : Map[String, Json] = Default::default()
   response.set("jsonrpc", Json::string("2.0"))
   response.set("error", error.to_jsonrpc_error())
-  match request_id_from_body(body) {
+  match id {
     Some(id) => response.set("id", id)
     None => ()
   }
@@ -163,7 +161,10 @@ fn jsonrpc_error_body(error : @types.MCPError, body~ : String) -> String {
 /// Build a `HeaderMismatch` (-32020) JSON-RPC error response body. The
 /// request `id` is echoed when readable from `body`.
 pub fn header_mismatch_error(detail : String, body~ : String) -> String {
-  jsonrpc_error_body(@types.HeaderMismatch(detail), body~)
+  jsonrpc_error_body(
+    @types.HeaderMismatch(detail),
+    id=request_id_from_body(body),
+  )
 }
 
 ///|
@@ -172,7 +173,10 @@ pub fn header_mismatch_error(detail : String, body~ : String) -> String {
 /// `params._meta` is missing required fields). The request `id` is echoed
 /// when readable from `body`.
 pub fn invalid_params_error(detail : String, body~ : String) -> String {
-  jsonrpc_error_body(@types.InvalidParams(detail), body~)
+  jsonrpc_error_body(
+    @types.InvalidParams(detail),
+    id=request_id_from_body(body),
+  )
 }
 
 ///|
@@ -184,12 +188,17 @@ pub fn unsupported_protocol_version_error(
   body~ : String,
 ) -> String {
   jsonrpc_error_body(
-    @types.UnsupportedProtocolVersion(
-      "Unsupported protocol version",
-      supported=[@types.ProtocolVersion],
-      requested~,
-    ),
-    body~,
+    unsupported_protocol_version(requested),
+    id=request_id_from_body(body),
+  )
+}
+
+///|
+fn unsupported_protocol_version(requested : String) -> @types.MCPError {
+  @types.UnsupportedProtocolVersion(
+    "Unsupported protocol version",
+    supported=[@types.ProtocolVersion],
+    requested~,
   )
 }
 

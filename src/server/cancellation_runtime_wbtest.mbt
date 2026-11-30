@@ -31,10 +31,14 @@ async test "cancellation stops the handler and is isolated by transport scope" {
     )
     ignore(started.get())
     ignore(started.get())
-    let notification = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}"
-    server.handle_inbound_notification(notification, scope="unrelated")
+    let notification : Json = {
+      "jsonrpc": "2.0",
+      "method": "notifications/cancelled",
+      "params": { "requestId": 7 },
+    }
+    server.handle_inbound_parsed_notification(notification, scope="unrelated")
     assert_eq(server.active_requests.length(), 2)
-    server.handle_inbound_notification(notification, scope="peer-a")
+    server.handle_inbound_parsed_notification(notification, scope="peer-a")
     assert_eq(stopped.get(), "a")
     assert_true(replies_a.try_get() is None)
     assert_true(
@@ -43,7 +47,7 @@ async test "cancellation stops the handler and is isolated by transport scope" {
       ),
     )
     assert_true(replies_b.try_get() is None)
-    server.handle_inbound_notification(notification, scope="peer-b")
+    server.handle_inbound_parsed_notification(notification, scope="peer-b")
     assert_eq(stopped.get(), "b")
   })
   assert_true(server.active_requests.is_empty())

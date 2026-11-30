@@ -73,6 +73,42 @@ test "parse_request_message structural error responds without id member" {
 }
 
 ///|
+async test "server runtime distinguishes notifications from null ids and invalid frames" {
+  let server = MCPServer::MCPServer("test", "1")
+  let reply : @aqueue.Queue[String] = @aqueue.Queue(kind=Unbounded)
+  @async.with_task_group(group => {
+    server.handle_server_request(
+      {
+        message: "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/unknown\"}",
+        reply,
+      },
+      group,
+    )
+    assert_true(reply.try_get() is None)
+    for
+      (message, code) in [
+        (
+          "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"notifications/unknown\"}",
+          -32600,
+        ),
+        ("{\"jsonrpc\":\"2.0\",\"id\":0}", -32600),
+        ("{\"jsonrpc\":\"2.0\",\"id\":0,", -32700),
+      ] {
+      server.handle_server_request({ message, reply, }, group)
+      guard reply.try_get() is Some(response) else {
+        fail("expected a JSON-RPC error reply")
+      }
+      let decoded = @validation.parse_json(response)
+      guard decoded
+        is { "id"? : None, "error": { "code": Number(actual, ..), .. }, .. } else {
+        fail("expected a JSON-RPC error with no id: \{response}")
+      }
+      assert_eq(actual, code.to_double())
+    }
+  })
+}
+
+///|
 test "check_protocol_version covers listen-style params without _meta" {
   // `subscriptions/listen` requests reach the same entry check via
   // handle_server_request; a filter payload without _meta is malformed.
