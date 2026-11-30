@@ -79,12 +79,12 @@ pub fn Skill::from_json(value : Json) -> Skill raise MCPError {
     Some(Array(values)) => {
       let entries = values.map(SkillResource::from_json)
       let seen : Map[String, Unit] = Map([])
-      let root = uri[:uri.length() - 8].to_string()
+      let root = uri[:uri.length() - 8].to_owned()
       for entry in entries {
         if seen.contains(entry.uri) || !entry.uri.has_prefix(root) {
           raise InvalidParams("Duplicate or out-of-scope skill resource")
         }
-        let relative = entry.uri[root.length():].to_string()
+        let relative = entry.uri[root.length():].to_owned()
         guard relative != "" && !(relative =~ re"(^|.*/)[.]{1,2}(/.*|$)") &&
           !(relative =~ re"[\\?#]") && !relative.has_prefix("/") &&
           !relative.has_suffix("/") && !relative.contains("//") else {
@@ -191,3 +191,90 @@ pub extend ListSkillsResult with Debug::{to_repr}
 
 ///|
 pub extend GetSkillResult with Debug::{to_repr}
+
+///|
+/// Construct a manifest entry from the same bytes that resources/read serves.
+pub fn SkillResource::from_bytes(uri : String, bytes : Bytes) -> SkillResource {
+  {
+    uri,
+    digest: "sha256:" + @mooncry.bytes_to_hex(@mooncry.sha256(bytes)),
+    size: JsonInteger::from_int(bytes.length()),
+    extra_fields: Map([]),
+  }
+}
+
+///|
+/// Verify a single resource read against this manifest entry.
+/// A matching digest establishes consistency, not trust in the origin.
+pub fn SkillResource::verify(
+  self : SkillResource,
+  content : ResourceContents,
+) -> Bytes raise MCPError {
+  guard content.uri == self.uri else {
+    raise InvalidParams("Skill resource URI mismatch")
+  }
+  let bytes = match content.data {
+    Text(text) => {
+      guard !content.extensions.contains("blob") else {
+        raise InvalidParams("Ambiguous skill resource content")
+      }
+      @utf8.encode(text)
+    }
+    Blob(blob) => @base64.std_decode2bytes(blob) catch {
+      _ => raise InvalidParams("Invalid base64 skill resource")
+    }
+  }
+  guard self.size == JsonInteger::from_int(bytes.length()) else {
+    raise InvalidParams("Skill resource size mismatch: " + self.uri)
+  }
+  guard self.digest == "sha256:" + @mooncry.bytes_to_hex(@mooncry.sha256(bytes)) else {
+    raise InvalidParams("Skill resource digest mismatch: " + self.uri)
+  }
+  bytes
+}
+
+///|
+/// Resolve a URI against the held manifest, never against a fresh listing.
+pub fn Skill::resource(self : Skill, uri : String) -> SkillResource raise MCPError {
+  match self.resources {
+    Dynamic => raise InvalidParams("Dynamic skill has no verifiable manifest")
+    Static(entries) => {
+      for entry in entries {
+        if entry.uri == uri {
+          return entry
+        }
+      }
+      raise InvalidParams("Unlisted skill resource: " + uri)
+    }
+  }
+}
+
+///|
+/// Bound a static skill before any file reads.
+pub fn Skill::check_limits(self : Skill) -> Unit raise MCPError {
+  guard self.resources is Static(entries) else {
+    raise InvalidParams("Dynamic skill has no verifiable manifest")
+  }
+  guard entries.length() <= 512 else {
+    raise InvalidParams("Skill exceeds 512 files")
+  }
+  let mut remaining = 16777216
+  for entry in entries {
+    guard entry.size.as_int() is Some(size) && size >= 0 && size <= remaining else {
+      raise InvalidParams("Skill exceeds 16 MiB")
+    }
+    remaining = remaining - size
+  }
+}
+
+///|
+/// Validate already-parsed YAML against the exact frontmatter in the held entry.
+/// Parsing is delegated to the host; no reduced YAML grammar is substituted.
+pub fn Skill::verify_frontmatter(
+  self : Skill,
+  frontmatter : Json,
+) -> Unit raise MCPError {
+  guard frontmatter == Json::object(self.frontmatter) else {
+    raise InvalidParams("Skill frontmatter mismatch")
+  }
+}
