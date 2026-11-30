@@ -22,7 +22,8 @@ fn MCPServer::supports_method(self : MCPServer, method_name : String) -> Bool {
     "tools/list" | "tools/call" => self.tools_are_enabled()
     "resources/list" | "resources/templates/list" | "resources/read" =>
       self.resources_are_enabled()
-    "skills/list" | "skills/get" => self.skills_are_enabled()
+    "skills/list" | "skills/get" | "resources/directory/read" =>
+      self.skills_are_enabled()
     "prompts/list" | "prompts/get" => self.prompts_are_enabled()
     "completion/complete" => self.completion_registry is Some(_)
     _ => true
@@ -81,7 +82,7 @@ pub fn MCPServer::with_prompts(
 pub fn MCPServer::capabilities(self : MCPServer) -> @types.ServerCapabilities {
   @types.ServerCapabilities::new(
     extensions?=if self.skills_are_enabled() {
-      Some(Map::from_array([("io.modelcontextprotocol/skills", Json::object({}))]))
+      Some(Map::from_array([("io.modelcontextprotocol/skills", { "directoryRead": true })]))
     } else {
       None
     },

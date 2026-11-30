@@ -22,11 +22,13 @@ fn valid_skill_name(name : String) -> Bool {
 /// Each file tuple is (relative path, MIME type, text). The caller supplies
 /// the complete parsed SKILL.md YAML frontmatter as JSON, unchanged.
 /// The exact UTF-8 bytes served by resources/read are hashed for the manifest.
+/// Optional relative directories declare empty directories as well.
 pub fn MCPServer::with_skill(
   self : MCPServer,
   skill_path : String,
   frontmatter : Json,
   files : Array[(String, String, String)],
+  directories~ : Array[String] = [],
 ) -> MCPServer raise @types.MCPError {
   guard frontmatter is { "name": String(name), "description": String(description), .. } else {
     raise @types.InvalidParams("Skill frontmatter requires name and description")
@@ -36,7 +38,7 @@ pub fn MCPServer::with_skill(
     !(skill_path == name || skill_path.has_suffix("/" + name)) {
     raise @types.InvalidParams("Invalid skill name, path or description")
   }
-  if files.length() > 512 {
+  if files.length() > 512 || directories.length() > 512 {
     raise @types.InvalidParams("Skill exceeds 512 files")
   }
   let root = "skill://" + skill_path + "/"
@@ -44,14 +46,30 @@ pub fn MCPServer::with_skill(
   if self.skill_entries.contains(uri) {
     raise @types.InvalidParams("Skill already registered: " + uri)
   }
+  let directory_defs : Map[String, @types.ResourceDefinition] = Map([])
+  collect_skill_directories(skill_path[:], "skill://", directory_defs)
+  for path in directories {
+    guard valid_skill_path(path) else {
+      raise @types.InvalidParams("Invalid skill directory: " + path)
+    }
+    collect_skill_directories(path[:], root, directory_defs)
+  }
   let manifest : Array[Json] = []
   let seen : Map[String, Unit] = Map([])
   let mut total = 0
-  for (path, _mime_type, text) in files {
+  for (path, mime_type, text) in files {
     let file_uri = root + path
     if !valid_skill_path(path) || seen.contains(path) ||
       self.resource_registry.resources.contains(file_uri) {
       raise @types.InvalidParams("Invalid or duplicate skill file: " + path)
+    }
+    guard mime_type != "inode/directory" else {
+      raise @types.InvalidParams("Skill file cannot have directory MIME type")
+    }
+    lexmatch path {
+      (re"/[^/]+$", before=parent) =>
+        collect_skill_directories(parent, root, directory_defs)
+      _ => ()
     }
     seen.set(path, ())
     let bytes = @utf8.encode(text)
@@ -64,12 +82,32 @@ pub fn MCPServer::with_skill(
   if !seen.contains("SKILL.md") {
     raise @types.InvalidParams("Skill requires SKILL.md")
   }
+  // A file and a directory cannot occupy the same URI.
+  for (path, _, _) in files {
+    guard !directory_defs.contains(root + path) else {
+      raise @types.InvalidParams("File conflicts with skill directory: " + path)
+    }
+  }
+  for directory_uri, _ in directory_defs {
+    match self.resource_registry.resources.get(directory_uri) {
+      Some(existing) if existing.definition.mime_type != Some("inode/directory") =>
+        raise @types.InvalidParams("Directory conflicts with existing resource: " + directory_uri)
+      _ => ()
+    }
+  }
   let entry = @types.Skill::from_json({
     "uri": uri,
     "frontmatter": frontmatter,
     "resources": Json::array(manifest),
   })
-  // Validate all files before mutating either registry.
+  // Validate the entire tree before mutating either registry.
+  for directory_uri, definition in directory_defs {
+    if !self.resource_registry.resources.contains(directory_uri) {
+      ignore(self.resource_definition(definition, (_context, _params) => {
+        Err(@types.InvalidParams("Use resources/directory/read for " + directory_uri))
+      }))
+    }
+  }
   for (path, mime_type, text) in files {
     let file_uri = root + path
     let file_name = if path == "SKILL.md" { name } else { path }

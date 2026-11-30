@@ -61,6 +61,7 @@ pub using @types {
   type Skill,
   type ListSkillsResult,
   type GetSkillResult,
+  type ReadResourceDirectoryResult,
 }
 
 ///|

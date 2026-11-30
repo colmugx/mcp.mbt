@@ -398,6 +398,8 @@ async fn MCPServer::handle_parsed_request(
     "resources/templates/list" =>
       handle_resources_templates_list(self, request.id)
     "resources/read" => handle_resources_read(self, context, request.params)
+    "resources/directory/read" =>
+      handle_resource_directory_read(self, request.id, request.params)
     "skills/list" => handle_skills_list(self, request.id, request.params)
     "skills/get" => handle_skills_get(self, request.id, request.params)
     "prompts/list" => handle_prompts_list(self, request.id)
