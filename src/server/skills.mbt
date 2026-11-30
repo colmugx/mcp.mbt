@@ -31,7 +31,7 @@ pub fn MCPServer::with_skill(
   guard frontmatter is { "name": String(name), "description": String(description), .. } else {
     raise @types.InvalidParams("Skill frontmatter requires name and description")
   }
-  if !valid_skill_name(name) || description == "" ||
+  if !valid_skill_name(name) || description == "" || description.length() > 1024 ||
     !valid_skill_path(skill_path) ||
     !(skill_path == name || skill_path.has_suffix("/" + name)) {
     raise @types.InvalidParams("Invalid skill name, path or description")
@@ -69,6 +69,11 @@ pub fn MCPServer::with_skill(
   if !seen.contains("SKILL.md") {
     raise @types.InvalidParams("Skill requires SKILL.md")
   }
+  let entry = @types.Skill::from_json({
+    "uri": uri,
+    "frontmatter": frontmatter,
+    "resources": Json::array(manifest),
+  })
   // Validate all files before mutating either registry.
   for (path, mime_type, text) in files {
     let file_uri = root + path
@@ -79,11 +84,7 @@ pub fn MCPServer::with_skill(
       Ok(@types.ResourceReadResult::text(text, uri=file_uri, mime_type~))
     }))
   }
-  self.skill_entries.set(uri, {
-    "uri": uri,
-    "frontmatter": frontmatter,
-    "resources": Json::array(manifest),
-  })
+  self.skill_entries.set(uri, entry)
   self
 }
 
@@ -103,7 +104,7 @@ fn handle_skills_list(
   let entries = server.skill_entries.to_array()
   entries.sort_by(fn(a, b) { a.0.compare(b.0) })
   jsonrpc_cacheable_success_str(
-    server, id, { "skills": Json::array(entries.map(fn(entry) { entry.1 })) },
+    server, id, { "skills": Json::array(entries.map(fn(entry) { entry.1.to_json() })) },
     60000, "public",
   )
 }
@@ -118,7 +119,7 @@ fn handle_skills_get(
     return jsonrpc_error_str(id, -32602, "Missing 'uri' parameter")
   }
   match server.skill_entries.get(uri) {
-    Some(skill) => jsonrpc_cacheable_success_str(server, id, { "skill": skill }, 60000, "public")
+    Some(skill) => jsonrpc_cacheable_success_str(server, id, { "skill": skill.to_json() }, 60000, "public")
     None => jsonrpc_error_str(id, -32602, "No skill is served at " + uri)
   }
 }

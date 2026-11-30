@@ -115,7 +115,7 @@ pub struct MCPServer {
   registry : ToolRegistry
   resource_registry : ResourceRegistry
   prompt_registry : PromptRegistry
-  skill_entries : Map[String, Json]
+  skill_entries : Map[String, @types.Skill]
   completion_registry : CompletionRegistry?
   tools_enabled : Bool?
   resources_enabled : Bool?

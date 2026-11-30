@@ -34,21 +34,30 @@ async fn MCPClient::send_skill_request(
 }
 
 ///|
-/// Return a complete wire result, including manifest, metadata and nextCursor.
+/// Decode a complete result, including manifest, metadata and next cursor.
 /// Skill content remains untrusted; this API does not activate skills.
 pub async fn MCPClient::list_skills(
   self : MCPClient,
   cursor~ : String = "",
-) -> Json {
+) -> @types.ListSkillsResult {
   let params : Map[String, Json] = Map([])
   if cursor != "" {
     params.set("cursor", Json::string(cursor))
   }
-  self.send_skill_request("skills/list", params)
+  @types.ListSkillsResult::from_json(self.send_skill_request("skills/list", params))
 }
 
 ///|
-/// Retrieve a skill entry by its SKILL.md URI, retaining the full wire result.
-pub async fn MCPClient::get_skill(self : MCPClient, uri : String) -> Json {
-  self.send_skill_request("skills/get", { "uri": Json::string(uri) })
+/// Retrieve a skill entry by its SKILL.md URI, retaining open fields and result metadata.
+pub async fn MCPClient::get_skill(
+  self : MCPClient,
+  uri : String,
+) -> @types.GetSkillResult {
+  let result = @types.GetSkillResult::from_json(
+    self.send_skill_request("skills/get", { "uri": Json::string(uri) }),
+  )
+  guard result.skill.uri == uri else {
+    raise @types.InvalidParams("skills/get returned a different URI")
+  }
+  result
 }
