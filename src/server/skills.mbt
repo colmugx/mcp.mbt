@@ -6,7 +6,7 @@ fn MCPServer::skills_are_enabled(self : MCPServer) -> Bool {
 ///|
 fn valid_skill_path(path : String) -> Bool {
   lexmatch path {
-    re"(^|/)[.]{1,2}(/|$)" => false
+    re"^([A-Za-z0-9_.\-]+/)*[.]{1,2}(/[A-Za-z0-9_.\-]+)*$" => false
     re"^[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$" => true
     _ => false
   }
