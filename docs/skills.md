@@ -21,13 +21,17 @@ After discovery, clients can call `supports_skills()`, `list_skills()` and
 `get_skill(uri)`. List and get return typed `ListSkillsResult` and `GetSkillResult` values,
 with `SkillManifest::Static` and `SkillManifest::Dynamic`, preserving
 frontmatter, cache hints, metadata, and open fields. Read files with the existing
-`read_resource(uri)`.
+`read_resource(uri)` for generic reads, or `read_skill_resource(skill, uri)`
+for lazy, size- and SHA-256-verified reads of static skills. Before loading
+SKILL.md, parse the returned bytes with a YAML parser and call
+`skill.verify_frontmatter(parsed_frontmatter)`. The host is responsible for
+binding the held entry and approvals to the originating server.
 
 Scope: static text files, single-page catalog, conventional skill:// URI
 scheme. The caller must parse YAML and ensure frontmatter matches SKILL.md;
-do not overwrite the registered skill resources. Binary files, dynamic
-manifests, optional resources/directory/read and automatic host verification
-or activation are not implemented. Hosts must verify all bytes and frontmatter,
+do not overwrite the registered skill resources. Binary and dynamic server registration, optional resources/directory/read,
+YAML parsing and automatic host activation are not implemented. The client
+can verify both text and base64 resource contents for static manifests. Hosts must verify all bytes and frontmatter,
 scope approvals to the originating server, and obtain consent before activation
 or local code execution. Do not treat remote skill content as trusted.
 

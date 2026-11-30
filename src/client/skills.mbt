@@ -61,3 +61,20 @@ pub async fn MCPClient::get_skill(
   }
   result
 }
+
+///|
+/// Read exactly one file on demand, verifying it against the held static
+/// manifest. No automatic activation, consent, filesystem writes or prefetch.
+pub async fn MCPClient::read_skill_resource(
+  self : MCPClient,
+  skill : @types.Skill,
+  uri : String,
+) -> Bytes {
+  skill.check_limits()
+  let entry = skill.resource(uri)
+  let result = self.read_resource(uri)
+  guard result.contents is [content] else {
+    raise @types.InvalidParams("Expected exactly one skill resource content")
+  }
+  entry.verify(content)
+}

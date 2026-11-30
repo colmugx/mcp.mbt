@@ -59,12 +59,7 @@ pub fn MCPServer::with_skill(
       raise @types.InvalidParams("Skill exceeds 16 MiB")
     }
     total = total + bytes.length()
-    let digest = "sha256:" + @mooncry.bytes_to_hex(@mooncry.sha256(bytes))
-    manifest.push({
-      "uri": file_uri,
-      "digest": digest,
-      "size": bytes.length(),
-    })
+    manifest.push(@types.SkillResource::from_bytes(file_uri, bytes).to_json())
   }
   if !seen.contains("SKILL.md") {
     raise @types.InvalidParams("Skill requires SKILL.md")

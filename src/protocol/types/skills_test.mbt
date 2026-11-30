@@ -57,3 +57,47 @@ test "skills: reject malformed and out-of-scope static manifests" {
     }
   }
 }
+
+///|
+test "skills: verify text and binary against exact bytes" {
+  let uri = "skill://demo/SKILL.md"
+  let entry = SkillResource::from_json(test_skill_file(uri))
+  assert_eq(entry.verify(ResourceContents::text("abc", uri~)), b"abc")
+  assert_eq(entry.verify(ResourceContents::blob("YWJj", uri~)), b"abc")
+  assert_eq(SkillResource::from_bytes(uri, b"abc"), entry)
+  let invalid = [
+    ResourceContents::text("xyz", uri~),
+    ResourceContents::text("ab", uri~),
+    ResourceContents::text("abc", uri="skill://other/SKILL.md"),
+    ResourceContents::blob("!!!!", uri~),
+  ]
+  for content in invalid {
+    try entry.verify(content) catch {
+      InvalidParams(_) => ()
+      e => raise e
+    } noraise {
+      _ => fail("Invalid skill content accepted")
+    }
+  }
+}
+
+///|
+test "skills: held manifest rejects unlisted file and changed frontmatter" {
+  let uri = "skill://demo/SKILL.md"
+  let skill = Skill::from_json(test_skill_wire([test_skill_file(uri)]))
+  skill.check_limits()
+  assert_eq(skill.resource(uri).uri, uri)
+  skill.verify_frontmatter({ "name": "demo", "description": "Demo", "license": "MIT" })
+  try skill.resource("skill://demo/new.txt") catch {
+    InvalidParams(_) => ()
+    e => raise e
+  } noraise {
+    _ => fail("Unlisted resource accepted")
+  }
+  try skill.verify_frontmatter({ "name": "demo", "description": "Demo" }) catch {
+    InvalidParams(_) => ()
+    e => raise e
+  } noraise {
+    _ => fail("Changed frontmatter accepted")
+  }
+}

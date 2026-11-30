@@ -4,4 +4,7 @@ import {
   "moonbitlang/core/bigint",
   "moonbitlang/core/json",
   "moonbitlang/core/string",
+  "moonbitlang/core/encoding/utf8",
+  "cc06b/mooncry/lib" @mooncry,
+  "gmlewis/base64",
 }
