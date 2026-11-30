@@ -40,7 +40,7 @@ pub async fn MCPClient::list_skills(
   self : MCPClient,
   cursor~ : String = "",
 ) -> Json {
-  let params : Map[String, Json] = {}
+  let params : Map[String, Json] = Map([])
   if cursor != "" {
     params.set("cursor", Json::string(cursor))
   }
