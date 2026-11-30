@@ -78,3 +78,37 @@ pub async fn MCPClient::read_skill_resource(
   }
   entry.verify(content)
 }
+
+///|
+/// Directory reads are gated independently of the mandatory Skills methods.
+pub fn MCPClient::supports_directory_read(self : MCPClient) -> Bool {
+  match self.server_capabilities {
+    Some(capabilities) =>
+      match capabilities.extensions {
+        Some(extensions) =>
+          extensions.get("io.modelcontextprotocol/skills") is
+            Some({ "directoryRead": True, .. })
+        None => false
+      }
+    None => false
+  }
+}
+
+///|
+/// Read a live directory listing. It does not extend a held skill manifest.
+pub async fn MCPClient::read_resource_directory(
+  self : MCPClient,
+  uri : String,
+  cursor~ : String = "",
+) -> @types.ReadResourceDirectoryResult {
+  guard self.supports_directory_read() else {
+    raise @types.MethodNotFound("Server has not advertised directoryRead")
+  }
+  let params : Map[String, Json] = { "uri": Json::string(uri) }
+  if cursor != "" {
+    params.set("cursor", Json::string(cursor))
+  }
+  @types.ReadResourceDirectoryResult::from_json(
+    self.send_skill_request("resources/directory/read", params),
+  )
+}

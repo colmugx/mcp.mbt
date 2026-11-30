@@ -278,3 +278,44 @@ pub fn Skill::verify_frontmatter(
     raise InvalidParams("Skill frontmatter mismatch")
   }
 }
+
+///|
+#derive(Debug, Eq)
+pub(all) struct ReadResourceDirectoryResult {
+  resources : Array[ResourceDefinition]
+  next_cursor : String?
+  metadata : ResultMetadata
+}
+
+///|
+pub fn ReadResourceDirectoryResult::from_json(
+  value : Json,
+) -> ReadResourceDirectoryResult raise MCPError {
+  let fields = wire_object(value)
+  guard fields.get("resources") is Some(Array(resources)) else {
+    raise InvalidParams("Missing directory resources array")
+  }
+  {
+    resources: resources.map(ResourceDefinition::from_json),
+    next_cursor: wire_optional_string(fields, "nextCursor"),
+    metadata: skill_result_metadata(value, ["resources", "nextCursor"]),
+  }
+}
+
+///|
+pub impl ToJson for ReadResourceDirectoryResult with fn to_json(self) {
+  let fields = self.metadata.to_fields()
+  fields.set("resources", Json::array(self.resources.map(ResourceDefinition::to_json)))
+  fields.remove("nextCursor")
+  wire_put_string(fields, "nextCursor", self.next_cursor)
+  Json::object(fields)
+}
+
+///|
+pub extend ReadResourceDirectoryResult with ToJson::{to_json}
+
+///|
+pub extend ReadResourceDirectoryResult with Eq::{equal, not_equal}
+
+///|
+pub extend ReadResourceDirectoryResult with Debug::{to_repr}

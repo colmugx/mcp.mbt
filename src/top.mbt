@@ -70,6 +70,7 @@ pub using @ptypes {
   type Skill,
   type ListSkillsResult,
   type GetSkillResult,
+  type ReadResourceDirectoryResult,
 }
 
 ///|
