@@ -115,6 +115,7 @@ pub struct MCPServer {
   registry : ToolRegistry
   resource_registry : ResourceRegistry
   prompt_registry : PromptRegistry
+  skill_entries : Map[String, Json]
   completion_registry : CompletionRegistry?
   tools_enabled : Bool?
   resources_enabled : Bool?
@@ -140,6 +141,7 @@ pub fn MCPServer::MCPServer(name : String, version : String) -> MCPServer {
     registry: ToolRegistry::ToolRegistry(),
     resource_registry: ResourceRegistry::ResourceRegistry(),
     prompt_registry: PromptRegistry::PromptRegistry(),
+    skill_entries: {},
     completion_registry: None,
     tools_enabled: None,
     resources_enabled: None,
@@ -396,6 +398,8 @@ async fn MCPServer::handle_parsed_request(
     "resources/templates/list" =>
       handle_resources_templates_list(self, request.id)
     "resources/read" => handle_resources_read(self, context, request.params)
+    "skills/list" => handle_skills_list(self, request.id, request.params)
+    "skills/get" => handle_skills_get(self, request.id, request.params)
     "prompts/list" => handle_prompts_list(self, request.id)
     "prompts/get" => handle_prompts_get(self, context, request.params)
     "completion/complete" => handle_completion(self, context, request.params)
