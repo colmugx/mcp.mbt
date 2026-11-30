@@ -1,0 +1,54 @@
+///|
+/// Whether discovery advertised the Skills extension.
+pub fn MCPClient::supports_skills(self : MCPClient) -> Bool {
+  match self.server_capabilities {
+    Some(capabilities) =>
+      match capabilities.extensions {
+        Some(extensions) => extensions.contains("io.modelcontextprotocol/skills")
+        None => false
+      }
+    None => false
+  }
+}
+
+///|
+async fn MCPClient::send_skill_request(
+  self : MCPClient,
+  method_name : String,
+  params : Map[String, Json],
+) -> Json {
+  if self.backend is Legacy(_) || !self.supports_skills() {
+    raise @types.MethodNotFound("Server has not advertised the Skills extension")
+  }
+  let id = self.next_request_id()
+  params.set("_meta", self.request_meta())
+  let request : Json = {
+    "jsonrpc": "2.0",
+    "id": id,
+    "method": method_name,
+    "params": Json::object(params),
+  }
+  parse_jsonrpc_response_decoded(
+    self.send_request_decoded_json(request, @types.RequestId::Int(id)).parsed,
+  )
+}
+
+///|
+/// Return a complete wire result, including manifest, metadata and nextCursor.
+/// Skill content remains untrusted; this API does not activate skills.
+pub async fn MCPClient::list_skills(
+  self : MCPClient,
+  cursor~ : String = "",
+) -> Json {
+  let params : Map[String, Json] = {}
+  if cursor != "" {
+    params.set("cursor", Json::string(cursor))
+  }
+  self.send_skill_request("skills/list", params)
+}
+
+///|
+/// Retrieve a skill entry by its SKILL.md URI, retaining the full wire result.
+pub async fn MCPClient::get_skill(self : MCPClient, uri : String) -> Json {
+  self.send_skill_request("skills/get", { "uri": Json::string(uri) })
+}
