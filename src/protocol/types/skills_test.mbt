@@ -21,7 +21,7 @@ fn test_skill_file(uri : String) -> Json {
 test "skills: manifest ADT preserves open metadata and dynamic entries" {
   let uri = "skill://demo/SKILL.md"
   for wire in [test_skill_wire("dynamic"), test_skill_wire([test_skill_file(uri)])] {
-    let skill = Skill::from_json(wire)
+    let skill = @types.Skill::from_json(wire)
     assert_eq(skill.to_json(), wire)
   }
   let wire : Json = {
@@ -31,7 +31,7 @@ test "skills: manifest ADT preserves open metadata and dynamic entries" {
     "ttlMs": 0,
     "cacheScope": "private",
   }
-  let result = ListSkillsResult::from_json(wire)
+  let result = @types.ListSkillsResult::from_json(wire)
   assert_eq(result.next_cursor, Some("next"))
   assert_true(result.skills[0].resources is Dynamic)
 }
@@ -49,7 +49,7 @@ test "skills: reject malformed and out-of-scope static manifests" {
     Json::array([{ "uri": uri, "digest": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "size": -1 }]),
     Json::string("unknown"),
   ] {
-    try Skill::from_json(test_skill_wire(resources)) catch {
+    try @types.Skill::from_json(test_skill_wire(resources)) catch {
       InvalidParams(_) => ()
       e => raise e
     } noraise {
@@ -61,15 +61,15 @@ test "skills: reject malformed and out-of-scope static manifests" {
 ///|
 test "skills: verify text and binary against exact bytes" {
   let uri = "skill://demo/SKILL.md"
-  let entry = SkillResource::from_json(test_skill_file(uri))
-  assert_eq(entry.verify(ResourceContents::text("abc", uri~)), b"abc")
-  assert_eq(entry.verify(ResourceContents::blob("YWJj", uri~)), b"abc")
-  assert_eq(SkillResource::from_bytes(uri, b"abc"), entry)
+  let entry = @types.SkillResource::from_json(test_skill_file(uri))
+  assert_eq(entry.verify(@types.ResourceContents::text("abc", uri~)), b"abc")
+  assert_eq(entry.verify(@types.ResourceContents::blob("YWJj", uri~)), b"abc")
+  assert_eq(@types.SkillResource::from_bytes(uri, b"abc"), entry)
   let invalid = [
-    ResourceContents::text("xyz", uri~),
-    ResourceContents::text("ab", uri~),
-    ResourceContents::text("abc", uri="skill://other/SKILL.md"),
-    ResourceContents::blob("!!!!", uri~),
+    @types.ResourceContents::text("xyz", uri~),
+    @types.ResourceContents::text("ab", uri~),
+    @types.ResourceContents::text("abc", uri="skill://other/SKILL.md"),
+    @types.ResourceContents::blob("!!!!", uri~),
   ]
   for content in invalid {
     try entry.verify(content) catch {
@@ -84,7 +84,7 @@ test "skills: verify text and binary against exact bytes" {
 ///|
 test "skills: held manifest rejects unlisted file and changed frontmatter" {
   let uri = "skill://demo/SKILL.md"
-  let skill = Skill::from_json(test_skill_wire([test_skill_file(uri)]))
+  let skill = @types.Skill::from_json(test_skill_wire([test_skill_file(uri)]))
   skill.check_limits()
   assert_eq(skill.resource(uri).uri, uri)
   skill.verify_frontmatter({ "name": "demo", "description": "Demo", "license": "MIT" })
