@@ -1,12 +1,7 @@
-///| Prompt Registry - Internal prompt management
-
 ///|
 priv struct PromptEntry {
-  definition : @types.PromptDefinition
-  handler : async (@runtime.RequestContext, Json) -> Result[
-    @prompt.PromptGetOutcome,
-    @types.MCPError,
-  ]
+  definition : PromptDefinition
+  handler : PromptH
 }
 
 ///|
@@ -16,122 +11,48 @@ struct PromptRegistry {
 
 ///|
 fn PromptRegistry::PromptRegistry() -> PromptRegistry {
-  { prompts: Default::default(), }
+  { prompts: Map([]), }
 }
 
 ///|
 fn PromptRegistry::register(
-  self : PromptRegistry,
+  s : Self,
   name : String,
   description : String,
-  arguments : Array[@types.PromptArgument],
-  handler : async (@runtime.RequestContext, Json) -> Result[
-    @prompt.PromptGetOutcome,
-    @types.MCPError,
-  ],
+  arguments : PArgs,
+  handler : PromptH,
 ) -> Unit {
-  self.register_definition(
-    @types.PromptDefinition::new(name, description~, arguments~),
+  s.register_definition(
+    PromptDefinition::new(name, description~, arguments~),
     handler,
   )
 }
 
 ///|
 fn PromptRegistry::register_definition(
-  self : PromptRegistry,
-  definition : @types.PromptDefinition,
-  handler : async (@runtime.RequestContext, Json) -> Result[
-    @prompt.PromptGetOutcome,
-    @types.MCPError,
-  ],
+  s : Self,
+  d : PromptDefinition,
+  h : PromptH,
 ) -> Unit {
-  self.prompts.set(definition.name, { definition, handler, })
+  s.prompts[d.name] = { definition: d, handler: h, }
 }
 
 ///|
 fn PromptRegistry::register_simple(
-  self : PromptRegistry,
+  s : Self,
   name : String,
   description : String,
-  arguments : Array[@types.PromptArgument],
-  handler : async (@runtime.RequestContext, Json) -> Result[
-    @types.GetPromptResult,
-    @types.MCPError,
-  ],
+  arguments : PArgs,
+  h : SimplePromptH,
 ) -> Unit {
-  let wrapped = async fn(
-    context : @runtime.RequestContext,
-    params : Json,
-  ) -> Result[@prompt.PromptGetOutcome, @types.MCPError] {
-    match handler(context, params) {
-      Ok(result) => Ok(@prompt.PromptGetOutcome::Complete(result))
-      Err(e) => Err(e)
-    }
-  }
-  self.register(name, description, arguments, wrapped)
+  s.register(name, description, arguments, (c, p) => {
+    h(c, p).map(r => @prompt.PromptGetOutcome::Complete(r))
+  })
 }
 
 ///|
-fn[T : @prompt.Prompt] PromptRegistry::register_trait_prompt(
-  self : PromptRegistry,
-  prompt : T,
-) -> Unit {
-  let name = prompt.name()
-  let description = prompt.description()
-  let arguments = prompt.arguments()
-  let handler = async fn(
-    context : @runtime.RequestContext,
-    params : Json,
-  ) -> Result[@prompt.PromptGetOutcome, @types.MCPError] {
-    match prompt.get(context, params) {
-      Ok(result) => Ok(@prompt.PromptGetOutcome::Complete(result))
-      Err(e) => Err(e)
-    }
-  }
-  self.register(name, description, arguments, handler)
-}
-
-///|
-fn[T : @prompt.PromptMRTR] PromptRegistry::register_trait_prompt_mrtr(
-  self : PromptRegistry,
-  prompt : T,
-) -> Unit {
-  let name = prompt.name()
-  let description = prompt.description()
-  let arguments = prompt.arguments()
-  let handler = async fn(
-    context : @runtime.RequestContext,
-    params : Json,
-  ) -> Result[@prompt.PromptGetOutcome, @types.MCPError] {
-    prompt.get(context, params)
-  }
-  self.register(name, description, arguments, handler)
-}
-
-///|
-fn PromptRegistry::list_prompts(
-  self : PromptRegistry,
-) -> Array[@prompt.PromptDefinition] {
-  let entries : Array[PromptEntry] = Array::from_iter(self.prompts.values())
-  entries.sort_by(fn(a, b) { a.definition.name.compare(b.definition.name) })
-  entries.map(fn(entry) { entry.definition })
-}
-
-///|
-async fn PromptRegistry::get_prompt(
-  self : PromptRegistry,
-  name : String,
-  context : @runtime.RequestContext,
-  args : Json,
-) -> @prompt.PromptGetOutcome {
-  match self.prompts.get(name) {
-    Some(entry) => {
-      let handler = entry.handler
-      match handler(context, args) {
-        Ok(outcome) => outcome
-        Err(error) => raise error
-      }
-    }
-    None => raise @types.MethodNotFound("Prompt not found: " + name)
-  }
+fn PromptRegistry::list_prompts(s : Self) -> Array[PromptDefinition] {
+  let es = Array::from_iter(s.prompts.values())
+  es.sort_by((a, b) => a.definition.name.compare(b.definition.name))
+  es.map(e => e.definition)
 }

@@ -1,13 +1,6 @@
 ///|
-/// Enabling an empty registry advertises completion support and returns no suggestions.
 pub struct CompletionRegistry {
-  handlers : Map[
-    String,
-    async (@runtime.RequestContext, @types.CompleteRequestParams) -> Result[
-      @types.CompletionResult,
-      @types.MCPError,
-    ],
-  ]
+  handlers : Map[String, CompH]
 }
 
 ///|
@@ -16,8 +9,8 @@ pub fn CompletionRegistry::new() -> CompletionRegistry {
 }
 
 ///|
-fn completion_reference_key(reference : @types.CompletionReference) -> String {
-  match reference {
+fn comp_key(r : CompletionReference) -> String {
+  match r {
     Prompt(name~, ..) => "prompt:" + name
     Resource(uri~, ..) => "resource:" + uri
   }
@@ -25,59 +18,44 @@ fn completion_reference_key(reference : @types.CompletionReference) -> String {
 
 ///|
 pub fn CompletionRegistry::register(
-  self : CompletionRegistry,
-  reference : @types.CompletionReference,
-  handler : async (@runtime.RequestContext, @types.CompleteRequestParams) -> Result[
-    @types.CompletionResult,
-    @types.MCPError,
-  ],
-) -> CompletionRegistry {
-  self.handlers.set(completion_reference_key(reference), handler)
-  self
+  s : Self,
+  reference : CompletionReference,
+  handler : CompH,
+) -> Self {
+  s.handlers[comp_key(reference)] = handler
+  s
 }
 
 ///|
-async fn handle_completion(
-  server : MCPServer,
-  context : @runtime.RequestContext,
-  params : Json,
-) -> String {
-  let id = context.request_id
-  let registry = match server.completion_registry {
-    Some(registry) => registry
-    None =>
-      return jsonrpc_error_str(
-        id, -32601, "Completion capability is not enabled",
-      )
+async fn handle_completion(server : S, ctx : Ctx, params : Json) -> String {
+  let id = ctx.request_id
+  guard server.completion_registry is Some(reg) else {
+    return jsonrpc_error_str(id, -32601, "Completion capability is not enabled")
   }
-  let params = @types.CompleteRequestParams::from_json(params) catch {
-    error => return jsonrpc_error_from(id, error)
+  let p = CompleteRequestParams::from_json(params) catch {
+    e => return jsonrpc_error_from(id, e)
   }
-  let outcome = match
-    registry.handlers.get(completion_reference_key(params.reference)) {
-    Some(handler) => handler(context, params)
-    None => Ok(@types.CompletionResult::new([]))
+  let out = match reg.handlers.get(comp_key(p.reference)) {
+    Some(h) => h(ctx, p)
+    None => Ok(CompletionResult::new([]))
   }
-  context.cancellation_token.throw_if_cancelled()
-  match outcome {
-    Ok(result) => {
-      // Public records can be constructed directly; validate before publishing a wire result.
-      ignore(@types.CompletionResult::from_json(result.to_json())) catch {
+  ctx.cancellation_token.throw_if_cancelled()
+  match out {
+    Ok(r) => {
+      let rj = r.to_json()
+      ignore(CompletionResult::from_json(rj)) catch {
         _ =>
           return jsonrpc_error_str(
             id, -32603, "Handler returned an invalid completion result",
           )
       }
-      jsonrpc_success_str(server, id, result.to_json())
+      jsonrpc_success_str(server, id, rj)
     }
-    Err(error) => jsonrpc_error_from(id, error)
+    Err(e) => jsonrpc_error_from(id, e)
   }
 }
 
 ///|
-pub fn MCPServer::with_completions(
-  self : MCPServer,
-  registry : CompletionRegistry,
-) -> MCPServer {
-  { ..self, completion_registry: Some(registry), }
+pub fn S::with_completions(s : Self, registry : CompletionRegistry) -> Self {
+  { ..s, completion_registry: Some(registry), }
 }

@@ -1,110 +1,57 @@
-///| MCP Server Request Handlers
-
 ///|
-fn request_id_to_json(id : @types.RequestId) -> Json {
-  id.to_json()
-}
-
-///|
-/// Build the `_meta.io.modelcontextprotocol/serverInfo` value for a response.
-/// `description` is optional on the spec's `Implementation` schema and is
-/// emitted only when set (B10).
-fn server_info_meta(server : MCPServer) -> Json {
-  let info : Map[String, Json] = Map([])
-  info.set("name", Json::string(server.name))
-  info.set("version", Json::string(server.version))
-  match server.title {
-    Some(t) => info.set("title", Json::string(t))
-    None => ()
+fn server_info_meta(s : S) -> Json {
+  let info : MapJ = {
+    "name": Json::string(s.name),
+    "version": Json::string(s.version),
   }
-  match server.description {
-    Some(d) => info.set("description", Json::string(d))
-    None => ()
-  }
+  let _ = if s.title is Some(t) { info["title"] = Json::string(t) }
+  let _ = if s.description is Some(d) { info["description"] = Json::string(d) }
   Json::object(info)
 }
 
 ///|
-/// Attach `_meta` (carrying `serverInfo`) and `resultType: "complete"` to a
-/// result object. Per the 2026-07-28 spec every result carries a `resultType`;
-/// `input_required` results are built separately by `input_required_result`.
-/// If `result` is not a JSON object, it is returned unchanged.
-fn with_server_meta(server : MCPServer, result : Json) -> Json {
-  match result {
-    Object(obj) => {
-      let fields = obj.copy()
-      let meta = match obj.get("_meta") {
-        Some(Object(meta)) => meta.copy()
-        _ => Map([])
-      }
-      meta.set("io.modelcontextprotocol/serverInfo", server_info_meta(server))
-      fields.set("resultType", Json::string("complete"))
-      fields.set("_meta", Json::object(meta))
-      Json::object(fields)
-    }
-    _ => result
+fn with_server_meta(s : S, result : Json) -> Json {
+  guard result is Object(o) else { return result }
+  let f = o.copy()
+  let m = match o.get("_meta") {
+    Some(Object(m)) => m.copy()
+    _ => Map([])
   }
+  m["io.modelcontextprotocol/serverInfo"] = server_info_meta(s)
+  f["resultType"] = "complete"
+  f["_meta"] = Json::object(m)
+  Json::object(f)
 }
 
 ///|
-/// Build an `InputRequiredResult` object: `resultType: "input_required"` with
-/// `inputRequests` (server→client requests the client must fulfill) and an
-/// optional `requestState` blob (opaque to the client, verified on retry).
-/// `_meta` carries `serverInfo` as usual.
-fn input_required_result(
-  server : MCPServer,
-  input_requests : Map[String, @types.InputRequestEntry],
-  request_state~ : String? = None,
-) -> Json {
-  let reqs_map : Map[String, Json] = Default::default()
-  input_requests.each(fn(key, entry) {
-    reqs_map.set(
-      key,
-      Json::object({
-        "method": Json::string(entry.method_name.to_method()),
-        "params": entry.params,
-      }),
-    )
-  })
-  let result : Map[String, Json] = Default::default()
-  result.set("resultType", Json::string("input_required"))
-  result.set("inputRequests", Json::object(reqs_map))
-  match request_state {
-    Some(rs) => result.set("requestState", Json::string(rs))
-    None => ()
-  }
-  result.set(
-    "_meta",
-    Json::object({
-      "io.modelcontextprotocol/serverInfo": server_info_meta(server),
-    }),
-  )
-  Json::object(result)
-}
-
-///|
-/// Serialize an `InputRequiredResult` Json into a full JSON-RPC success response.
 fn jsonrpc_input_required_str(
-  server : MCPServer,
-  id : @types.RequestId,
-  input_requests : Map[String, @types.InputRequestEntry],
+  s : S,
+  id : RId,
+  input_requests : InReqs,
   request_state~ : String? = None,
 ) -> String {
-  let result = input_required_result(server, input_requests, request_state~)
+  let reqs : MapJ = Map([])
+  for k, e in input_requests {
+    reqs[k] = { "method": e.method_name.to_method(), "params": e.params }
+  }
+  let res : MapJ = {
+    "resultType": "input_required",
+    "inputRequests": Json::object(reqs),
+    "_meta": { "io.modelcontextprotocol/serverInfo": server_info_meta(s) },
+  }
+  let _ = if request_state is Some(rs) {
+    res["requestState"] = Json::string(rs)
+  }
   Json::object({
-    "jsonrpc": Json::string("2.0"),
-    "id": request_id_to_json(id),
-    "result": result,
+    "jsonrpc": "2.0",
+    "id": id.to_json(),
+    "result": Json::object(res),
   }).stringify()
 }
 
 ///|
-fn jsonrpc_success_str(
-  server : MCPServer,
-  id : @types.RequestId,
-  result : Json,
-) -> String {
-  ignore(@types.ResultMetadata::from_json(result, body_fields=[])) catch {
+fn jsonrpc_success_str(s : S, id : RId, result : Json) -> String {
+  ignore(ResultMetadata::from_json(result, body_fields=[])) catch {
     _ =>
       return jsonrpc_error_str(
         id, -32603, "Handler returned invalid result metadata",
@@ -112,87 +59,75 @@ fn jsonrpc_success_str(
   }
   Json::object({
     "jsonrpc": "2.0",
-    "id": request_id_to_json(id),
-    "result": with_server_meta(server, result),
+    "id": id.to_json(),
+    "result": with_server_meta(s, result),
   }).stringify()
 }
 
 ///|
-/// Like `jsonrpc_success_str`, but also injects `ttlMs` + `cacheScope` into
-/// the result for cacheable endpoints (tools/list, prompts/list,
-/// resources/list, resources/read, server/discover) per spec
-/// server/utilities/caching#cacheable-results (SEP-2549).
-/// `ttl_ms` is a freshness hint in milliseconds (clients may cache the
-/// response up to that long); `cache_scope` is "public" or "private".
 fn jsonrpc_cacheable_success_str(
-  server : MCPServer,
-  id : @types.RequestId,
+  s : S,
+  id : RId,
   result : Json,
   ttl_ms : Int32,
   cache_scope : String,
 ) -> String {
-  // Add cache hints to a private result map. jsonrpc_success_str performs
-  // metadata validation and serverInfo/resultType decoration exactly once.
-  // Do not mutate handler-owned JSON or replace explicit cache hints.
-  let result = match result {
-    Object(obj) => {
-      let fields = obj.copy()
-      if !fields.contains("ttlMs") {
-        // ttlMs is schema integer: preserve an exact wire literal.
-        fields.set(
-          "ttlMs",
-          Json::number(ttl_ms.to_double(), repr=ttl_ms.to_string()),
-        )
+  let res = match result {
+    Object(o) => {
+      let f = o.copy()
+      let _ = if !f.contains("ttlMs") {
+        f["ttlMs"] = Json::number(ttl_ms.to_double(), repr=ttl_ms.to_string())
       }
-      if !fields.contains("cacheScope") {
-        fields.set("cacheScope", Json::string(cache_scope))
+      let _ = if !f.contains("cacheScope") {
+        f["cacheScope"] = Json::string(cache_scope)
       }
-      Json::object(fields)
+      Json::object(f)
     }
     _ => result
   }
-  jsonrpc_success_str(server, id, result)
+  jsonrpc_success_str(s, id, res)
+}
+
+///|
+fn pub_list(s : S, id : RId, k : String, a : Array[Json]) -> String {
+  jsonrpc_cacheable_success_str(
+    s,
+    id,
+    Json::object(Map::from_array([(k, Json::array(a))])),
+    60000,
+    "public",
+  )
 }
 
 ///|
 fn jsonrpc_error_str(
-  id : @types.RequestId,
+  id : RId,
   code : Int32,
   message : String,
   data~ : Json? = None,
 ) -> String {
-  let error_map : Map[String, Json] = Default::default()
-  error_map.set("code", Json::number(code.to_double()))
-  error_map.set("message", Json::string(message))
-  match data {
-    Some(d) => error_map.set("data", d)
-    None => ()
+  let err : MapJ = {
+    "code": Json::number(code.to_double()),
+    "message": Json::string(message),
   }
+  let _ = if data is Some(d) { err["data"] = d }
   Json::object({
     "jsonrpc": "2.0",
-    "id": request_id_to_json(id),
-    "error": Json::object(error_map),
+    "id": id.to_json(),
+    "error": Json::object(err),
   }).stringify()
 }
 
 ///|
-/// JSON-RPC error response with the `id` member omitted. Used when the
-/// request could not be parsed, so no trustworthy id exists: JSON-RPC 2.0
-/// says the id is null/absent there, while MCP forbids null ids — omitting
-/// the field satisfies both. A fixed placeholder id (e.g. 0) would misroute
-/// the error onto a live request that genuinely used that id.
 fn jsonrpc_error_str_no_id(code : Int32, message : String) -> String {
-  let error_map : Map[String, Json] = Default::default()
-  error_map.set("code", Json::number(code.to_double()))
-  error_map.set("message", Json::string(message))
-  Json::object({ "jsonrpc": "2.0", "error": Json::object(error_map) }).stringify()
+  Json::object({
+    "jsonrpc": "2.0",
+    "error": { "code": code, "message": message },
+  }).stringify()
 }
 
 ///|
-/// Build a JSON-RPC error response from an `MCPError`, automatically
-/// populating the `data` member for spec-defined errors
-/// (`UnsupportedProtocolVersion`, `MissingRequiredClientCapability`).
-fn jsonrpc_error_from(id : @types.RequestId, err : @types.MCPError) -> String {
+fn jsonrpc_error_from(id : RId, err : Err) -> String {
   Json::object({
     "jsonrpc": "2.0",
     "id": id.to_json(),
@@ -201,178 +136,108 @@ fn jsonrpc_error_from(id : @types.RequestId, err : @types.MCPError) -> String {
 }
 
 ///|
-/// Extract a request's `params._meta` object, or `None` when `params` is not
-/// an object or its `_meta` is absent/non-object.
-fn request_meta(params : Json) -> Map[String, Json]? {
-  if params is Object(obj) {
-    match obj.get("_meta") {
-      Some(Object(meta)) => Some(meta)
-      _ => None
-    }
+fn request_meta(params : Json) -> MapJ? {
+  if params is { "_meta": Object(m), .. } {
+    Some(m)
   } else {
     None
   }
 }
 
 ///|
-/// Extract the protocol version declared in a request's `params._meta`.
-/// Returns `Some(requested_version)` when the field is present as a string,
-/// `None` when it is missing or non-string. The field is required on every
-/// request (spec basic/index#_meta): `check_protocol_version` rejects a
-/// missing/non-string value with -32602 before the mismatch check applies.
-fn extract_protocol_version(params : Json) -> String? {
-  match request_meta(params) {
-    Some(meta) =>
-      match meta.get("io.modelcontextprotocol/protocolVersion") {
-        Some(String(v)) => Some(v)
-        _ => None
-      }
-    None => None
+fn check_protocol_version(id : RId, params : Json) -> String? {
+  guard request_meta(params) is Some(m) &&
+    m.get("io.modelcontextprotocol/protocolVersion") is Some(String(v)) else {
+    return Some(
+      jsonrpc_error_str(
+        id, -32602, "Missing required _meta field: io.modelcontextprotocol/protocolVersion",
+      ),
+    )
   }
-}
-
-///|
-/// JSON-RPC -32602 "Invalid params" response for a request missing one of
-/// the `params._meta` fields the spec makes mandatory on every request.
-fn missing_meta_field_error(id : @types.RequestId, field : String) -> String {
-  jsonrpc_error_str(id, -32602, "Missing required _meta field: " + field)
-}
-
-///|
-/// Validate a request's `params._meta` at the request entry point (spec
-/// basic/index#_meta): every request MUST carry
-/// `io.modelcontextprotocol/protocolVersion` (string) and
-/// `io.modelcontextprotocol/clientCapabilities` (object). A missing or
-/// wrongly-typed field makes the params malformed → -32602. A present-but-
-/// unsupported version keeps the existing -32022 `UnsupportedProtocolVersion`
-/// error (with supported/requested data); that check runs before the
-/// clientCapabilities presence check so version-mismatched legacy requests
-/// still get the version signal. Returns `None` when the request passes.
-///
-/// Called by both request entry points — `handle_parsed_request` (public
-/// `handle_request`) and `handle_server_request` (stdio/HTTP, including
-/// `subscriptions/listen`) — before method routing. Notifications never
-/// reach this check: they are routed to `handle_inbound_notification`.
-fn check_protocol_version(id : @types.RequestId, params : Json) -> String? {
-  match request_meta(params) {
-    None =>
-      Some(
-        missing_meta_field_error(id, "io.modelcontextprotocol/protocolVersion"),
-      )
-    Some(meta) =>
-      match extract_protocol_version(params) {
-        None =>
-          Some(
-            missing_meta_field_error(
-              id, "io.modelcontextprotocol/protocolVersion",
-            ),
-          )
-        Some(version) =>
-          if version != @types.ProtocolVersion {
-            Some(
-              jsonrpc_error_from(
-                id,
-                @types.UnsupportedProtocolVersion(
-                  "Unsupported protocol version",
-                  supported=[@types.ProtocolVersion],
-                  requested=version,
-                ),
-              ),
-            )
-          } else {
-            match meta.get("io.modelcontextprotocol/clientCapabilities") {
-              Some(value) => {
-                ignore(@types.ClientCapabilities::from_json(value)) catch {
-                  error => return Some(jsonrpc_error_from(id, error))
-                }
-                match meta.get("progressToken") {
-                  Some(token) =>
-                    ignore(@types.ProgressToken::from_json(token)) catch {
-                      error => return Some(jsonrpc_error_from(id, error))
-                    }
-                  None => ()
-                }
-                None
-              }
-              _ =>
-                Some(
-                  missing_meta_field_error(
-                    id, "io.modelcontextprotocol/clientCapabilities",
-                  ),
-                )
-            }
-          }
-      }
+  if v != @types.ProtocolVersion {
+    return Some(
+      jsonrpc_error_from(
+        id,
+        @types.UnsupportedProtocolVersion(
+          "Unsupported protocol version",
+          supported=[@types.ProtocolVersion],
+          requested=v,
+        ),
+      ),
+    )
   }
+  guard m.get("io.modelcontextprotocol/clientCapabilities") is Some(cv) else {
+    return Some(
+      jsonrpc_error_str(
+        id, -32602, "Missing required _meta field: io.modelcontextprotocol/clientCapabilities",
+      ),
+    )
+  }
+  if !(cv is Object(cm) && cm.is_empty()) {
+    ignore(ClientCapabilities::from_json(cv)) catch {
+      e => return Some(jsonrpc_error_from(id, e))
+    }
+  }
+  if m.get("progressToken") is Some(tok) {
+    ignore(ProgressToken::from_json(tok)) catch {
+      e => return Some(jsonrpc_error_from(id, e))
+    }
+  }
+  None
 }
 
 ///|
-/// Check per-request capabilities, including sampling tools and elicitation mode.
-fn check_required_capabilities(
-  params : Json,
-  input_requests : Map[String, @types.InputRequestEntry],
-) -> @types.MCPError? {
-  let meta = request_meta(params).unwrap_or({})
-  let capabilities = @types.ClientCapabilities::from_json(
-    meta.get("io.modelcontextprotocol/clientCapabilities").unwrap_or({}),
+fn check_required_capabilities(params : Json, input_requests : InReqs) -> Err? {
+  let m = request_meta(params).unwrap_or(Map([]))
+  let caps = ClientCapabilities::from_json(
+    m.get("io.modelcontextprotocol/clientCapabilities").unwrap_or({}),
   ) catch {
-    error => return Some(error)
+    e => return Some(e)
   }
-  let missing : Map[String, Json] = Map([])
-  for key, entry in input_requests {
-    validate_generated_input(entry) catch {
-      error =>
+  let missing : MapJ = Map([])
+  for k, e in input_requests {
+    validate_generated_input(e) catch {
+      err =>
         return Some(
           @types.InternalError(
-            "Invalid server input request '" + key + "': \{Repr(error)}",
+            "Invalid server input request '" + k + "': \{Repr(err)}",
           ),
         )
     }
-    match entry.method_name {
+    match e.method_name {
       @types.RootsList =>
-        if capabilities.roots is None {
-          missing.set("roots", {})
-        }
+        ignore(if caps.roots is None { missing["roots"] = {} })
       @types.ElicitationCreate => {
-        let mode = if entry.params is { "mode": String("url"), .. } {
+        let mode = if e.params is { "mode": String("url"), .. } {
           "url"
         } else {
           "form"
         }
-        let supported = match capabilities.elicitation {
+        let ok = match caps.elicitation {
           None => false
-          Some(cap) =>
+          Some(c) =>
             if mode == "url" {
-              cap.url is Some(_)
+              c.url is Some(_)
             } else {
-              cap.form is Some(_) || cap.url is None
+              c.form is Some(_) || c.url is None
             }
         }
-        if !supported {
-          let required = match missing.get("elicitation") {
-            Some(Object(fields)) => fields
-            _ => {}
+        if !ok {
+          let req = if missing.get("elicitation") is Some(Object(f)) {
+            f
+          } else {
+            Map([])
           }
-          required.set(mode, {})
-          missing.set("elicitation", Json::object(required))
+          req[mode] = {}
+          missing["elicitation"] = Json::object(req)
         }
       }
       @types.SamplingCreateMessage => {
-        let needs_tools = entry.params is Object(fields) &&
-          (fields.contains("tools") || fields.contains("toolChoice"))
-        let supported = match capabilities.sampling {
-          None => false
-          Some(cap) => !needs_tools || cap.tools is Some(_)
-        }
-        if !supported {
-          missing.set(
-            "sampling",
-            if needs_tools {
-              { "tools": {} }
-            } else {
-              {}
-            },
-          )
+        let tools = e.params is Object(f) &&
+          (f.contains("tools") || f.contains("toolChoice"))
+        let ok = caps.sampling is Some(c) && (!tools || c.tools is Some(_))
+        let _ = if !ok {
+          missing["sampling"] = if tools { { "tools": {} } } else { {} }
         }
       }
     }
@@ -380,8 +245,8 @@ fn check_required_capabilities(
   if missing.is_empty() {
     None
   } else {
-    let required = @types.ClientCapabilities::from_json(Json::object(missing)) catch {
-      error => return Some(error)
+    let required = ClientCapabilities::from_json(Json::object(missing)) catch {
+      e => return Some(e)
     }
     Some(
       @types.MissingRequiredClientCapability(
@@ -393,373 +258,301 @@ fn check_required_capabilities(
 }
 
 ///|
-/// Handle `server/discover` — required by the 2026-07-28 spec. Returns the
-/// protocol versions this server supports, its capabilities, and optional
-/// instructions. Server identity is injected into `_meta` by
-/// `with_server_meta` (per spec, `serverInfo` lives in `_meta`, not at the
-/// result top level).
-fn handle_discover(server : MCPServer, id : @types.RequestId) -> String {
-  let result : Map[String, Json] = Default::default()
-  result.set(
-    "supportedVersions",
-    Json::array([Json::string(@types.ProtocolVersion)]),
-  )
-  result.set("capabilities", server.capabilities().to_json())
-  match server.instructions {
-    Some(instr) => result.set("instructions", Json::string(instr))
-    None => ()
+fn handle_discover(s : S, id : RId) -> String {
+  let r : MapJ = {
+    "supportedVersions": [@types.ProtocolVersion],
+    "capabilities": s.capabilities().to_json(),
   }
-  jsonrpc_cacheable_success_str(
-    server,
-    id,
-    Json::object(result),
-    3600000,
-    "public",
-  )
+  let _ = if s.instructions is Some(i) { r["instructions"] = Json::string(i) }
+  jsonrpc_cacheable_success_str(s, id, Json::object(r), 3600000, "public")
 }
 
 ///|
-fn extract_json_string(json : Json, field : String) -> String? {
-  if json is Object(obj) {
-    match obj.get(field) {
-      Some(String(s)) => Some(s)
-      _ => None
-    }
+fn extract_json_string(j : Json, k : String) -> String? {
+  if j is Object(o) && o.get(k) is Some(String(s)) {
+    Some(s)
   } else {
     None
   }
 }
 
 ///|
-/// Verify retry state before exposing any client input to business handlers.
 fn restore_request_context(
-  server : MCPServer,
-  context : @runtime.RequestContext,
-  method_name : String,
+  s : S,
+  ctx : Ctx,
+  m : String,
   params : Json,
-  salient_params : Json,
-) -> @runtime.RequestContext raise @types.MCPError {
-  guard params is Object(fields) else {
+  salient : Json,
+) -> Ctx raise Err {
+  guard params is Object(f) else {
     raise @types.InvalidParams("Request params must be an object")
   }
-  let responses = match fields.get("inputResponses") {
+  let resps = match f.get("inputResponses") {
     None => Map([])
-    Some(Object(responses)) => responses.copy()
+    Some(Object(r)) => r.copy()
     Some(_) => raise @types.InvalidParams("inputResponses must be an object")
   }
-  let state = match fields.get("requestState") {
+  let state = match f.get("requestState") {
     None => {
-      for _, response in responses {
-        @validation.check_unbound_input_response(response)
+      for _, r in resps {
+        @validation.check_unbound_input_response(r)
       }
       None
     }
     Some(String(blob)) => {
-      let codec = match server.request_state_codec {
-        Some(codec) => codec
-        None =>
-          raise @types.InvalidParams(
-            "requestState is not enabled on this server",
-          )
+      guard s.request_state_codec is Some(codec) else {
+        raise @types.InvalidParams("requestState is not enabled on this server")
       }
-      let payload = codec.open(
+      let p = codec.open(
         blob,
         {
-          principal: context.principal.map(fn(p) { p.id }),
-          request_method: method_name,
-          params: salient_params,
+          principal: ctx.principal.map(p => p.id),
+          request_method: m,
+          params: salient,
         },
-        now=(server.clock)(),
+        now=(s.clock)(),
       )
-      match payload {
-        Some(payload) => Some(restore_input_state(payload.state, responses))
-        None => raise @types.InvalidParams("requestState verification failed")
+      guard p is Some(pl) else {
+        raise @types.InvalidParams("requestState verification failed")
       }
+      Some(restore_input_state(pl.state, resps))
     }
     Some(_) => raise @types.InvalidParams("requestState must be a string")
   }
-  { ..context, input_responses: responses, continuation_state: state, }
+  { ..ctx, input_responses: resps, continuation_state: state, }
 }
 
 ///|
-fn seal_request_state(
-  server : MCPServer,
-  context : @runtime.RequestContext,
-  method_name : String,
-  salient_params : Json,
+fn finish_input_required(
+  s : S,
+  ctx : Ctx,
+  m : String,
+  params : Json,
+  salient : Json,
   state : Json,
-  input_requests : Map[String, @types.InputRequestEntry],
-) -> String raise @types.MCPError {
-  let codec = match server.request_state_codec {
-    Some(codec) => codec
-    None =>
-      raise @types.InternalError(
-        "Handler requested client input but server has no requestState codec",
-      )
+  reqs : InReqs,
+) -> String {
+  let id = ctx.request_id
+  if check_required_capabilities(params, reqs) is Some(e) {
+    return jsonrpc_error_from(id, e)
   }
-  let now = (server.clock)()
-  codec.seal(
+  guard s.request_state_codec is Some(codec) else {
+    return jsonrpc_error_from(
+      id,
+      @types.InternalError(
+        "Handler requested client input but server has no requestState codec",
+      ),
+    )
+  }
+  let now = (s.clock)()
+  let blob = codec.seal(
     {
-      principal: context.principal.map(fn(p) { p.id }),
+      principal: ctx.principal.map(p => p.id),
       expires_at: now + 300,
-      request_method: method_name,
-      params_digest: params_digest(salient_params),
-      state: sealed_input_state(state, input_requests),
+      request_method: m,
+      params_digest: params_digest(salient),
+      state: sealed_input_state(state, reqs),
     },
     now~,
   )
+  jsonrpc_input_required_str(s, id, reqs, request_state=Some(blob))
 }
 
 ///|
-fn handle_tools_list(server : MCPServer, id : @types.RequestId) -> String {
-  // Tool definitions are immutable after registration; the registry owns
-  // and invalidates their cached wire JSON on every change.
-  let tool_jsons = server.registry.list_tool_jsons()
-  jsonrpc_cacheable_success_str(
-    server,
-    id,
-    Json::object({ "tools": Json::array(tool_jsons) }),
-    60000,
-    "public",
-  )
-}
-
-///|
-/// Serialize through the shared wire codec, including structured output and metadata.
-fn tool_result_to_json(tool_result : @tool.ToolResult) -> Json {
-  tool_result.to_json()
-}
-
-///|
-async fn handle_tools_call(
-  server : MCPServer,
-  context : @runtime.RequestContext,
-  params : Json,
-) -> String {
-  let id = context.request_id
-  let name = match extract_json_string(params, "name") {
-    Some(name) => name
-    None => return jsonrpc_error_str(id, -32602, "Missing 'name' parameter")
-  }
-  let arguments = match params {
-    Object(fields) => fields.get("arguments").unwrap_or(Json::object({}))
-    _ =>
-      return jsonrpc_error_str(id, -32602, "Request params must be an object")
-  }
-  guard arguments is Object(_) else {
-    return jsonrpc_error_str(id, -32602, "Tool arguments must be an object")
-  }
-  let salient_params = Json::object({
-    "name": Json::string(name),
-    "arguments": arguments,
-  })
-  let context = restore_request_context(
-    server, context, "tools/call", params, salient_params,
-  ) catch {
-    error => return jsonrpc_error_from(id, error)
-  }
-  let outcome = server.registry.call_tool(name, context, arguments) catch {
-    @types.MCPError::_ as error => {
-      context.cancellation_token.throw_if_cancelled()
-      return jsonrpc_error_from(id, error)
+fn handle_tools_list(s : S, id : RId) -> String {
+  let reg = s.registry
+  if !reg.sorted_definition_jsons_valid || reg.cached_list_result.is_empty() {
+    let f : MapJ = {
+      "tools": Json::array(reg.list_tool_jsons()),
+      "ttlMs": Json::number(60000.0, repr="60000"),
+      "cacheScope": "public",
     }
-    error => raise error
+    reg.cached_list_result = with_server_meta(s, Json::object(f)).stringify()
+    reg.last_list_req = ""
+    reg.last_list_resp = ""
   }
-  context.cancellation_token.throw_if_cancelled()
-  match outcome {
-    @tool.Complete(tool_result) => {
-      let result = tool_result_to_json(tool_result)
-      ignore(@types.ToolResult::from_json(result)) catch {
+  "{\"jsonrpc\":\"2.0\",\"id\":" +
+  id.to_json_string() +
+  ",\"result\":" +
+  reg.cached_list_result +
+  "}"
+}
+
+///|
+fn extract_name_args(
+  id : RId,
+  params : Json,
+  kind : String,
+) -> Result[(String, Json, Json), String] {
+  guard extract_json_string(params, "name") is Some(name) else {
+    return Err(jsonrpc_error_str(id, -32602, "Missing 'name' parameter"))
+  }
+  guard params is Object(f) else {
+    return Err(
+      jsonrpc_error_str(id, -32602, "Request params must be an object"),
+    )
+  }
+  let args = f.get("arguments").unwrap_or({})
+  guard args is Object(_) else {
+    return Err(
+      jsonrpc_error_str(id, -32602, kind + " arguments must be an object"),
+    )
+  }
+  Ok((name, args, ({ "name": name, "arguments": args } : Json)))
+}
+
+///|
+async fn handle_tools_call(s : S, ctx : Ctx, params : Json) -> String {
+  let id = ctx.request_id
+  let (name, args, salient) = match extract_name_args(id, params, "Tool") {
+    Ok(v) => v
+    Err(e) => return e
+  }
+  let ctx = restore_request_context(s, ctx, "tools/call", params, salient) catch {
+    e => return jsonrpc_error_from(id, e)
+  }
+  let out = s.registry.call_tool(name, ctx, args) catch {
+    Err::_ as e => {
+      ctx.cancellation_token.throw_if_cancelled()
+      return jsonrpc_error_from(id, e)
+    }
+    e => raise e
+  }
+  ctx.cancellation_token.throw_if_cancelled()
+  match out {
+    @tool.Complete(tr) => {
+      let r = tr.to_json()
+      ignore(ToolResult::from_json(r)) catch {
         _ =>
           return jsonrpc_error_str(
             id, -32603, "Handler returned an invalid tool result",
           )
       }
-      jsonrpc_success_str(server, id, result)
+      jsonrpc_success_str(s, id, r)
     }
-    @tool.InputRequired(input_requests~, state~) => {
-      match check_required_capabilities(params, input_requests) {
-        Some(error) => return jsonrpc_error_from(id, error)
-        None => ()
-      }
-      let blob = seal_request_state(
-        server, context, "tools/call", salient_params, state, input_requests,
-      ) catch {
-        error => return jsonrpc_error_from(id, error)
-      }
-      jsonrpc_input_required_str(
-        server,
-        id,
-        input_requests,
-        request_state=Some(blob),
+    @tool.InputRequired(input_requests~, state~) =>
+      finish_input_required(
+        s, ctx, "tools/call", params, salient, state, input_requests,
       )
-    }
   }
 }
 
 ///|
-fn handle_resources_list(server : MCPServer, id : @types.RequestId) -> String {
-  let resources = server.resource_registry.list_resources()
-  let resource_jsons = resources.map(@types.ResourceDefinition::to_json)
-  jsonrpc_cacheable_success_str(
-    server,
+fn handle_resources_list(s : S, id : RId) -> String {
+  pub_list(
+    s,
     id,
-    Json::object({ "resources": Json::array(resource_jsons) }),
-    60000,
-    "public",
+    "resources",
+    s.resource_registry.list_resources().map(ResourceDefinition::to_json),
   )
 }
 
 ///|
-fn handle_resources_templates_list(
-  server : MCPServer,
-  id : @types.RequestId,
-) -> String {
-  let templates = server.resource_registry.list_templates()
-  let template_jsons = templates.map(@types.ResourceTemplateDefinition::to_json)
-  jsonrpc_cacheable_success_str(
-    server,
+fn handle_resources_templates_list(s : S, id : RId) -> String {
+  pub_list(
+    s,
     id,
-    Json::object({ "resourceTemplates": Json::array(template_jsons) }),
-    60000,
-    "public",
+    "resourceTemplates",
+    s.resource_registry
+    .list_templates()
+    .map(ResourceTemplateDefinition::to_json),
   )
 }
 
 ///|
-async fn handle_resources_read(
-  server : MCPServer,
-  context : @runtime.RequestContext,
-  params : Json,
-) -> String {
-  let id = context.request_id
-  let uri = match extract_json_string(params, "uri") {
-    Some(uri) => uri
-    None => return jsonrpc_error_str(id, -32602, "Missing 'uri' parameter")
+async fn handle_resources_read(s : S, ctx : Ctx, params : Json) -> String {
+  let id = ctx.request_id
+  guard extract_json_string(params, "uri") is Some(uri) else {
+    return jsonrpc_error_str(id, -32602, "Missing 'uri' parameter")
   }
-  let salient_params = Json::object({ "uri": Json::string(uri) })
-  let context = restore_request_context(
-    server, context, "resources/read", params, salient_params,
-  ) catch {
-    error => return jsonrpc_error_from(id, error)
+  let salient : Json = { "uri": uri }
+  let ctx = restore_request_context(s, ctx, "resources/read", params, salient) catch {
+    e => return jsonrpc_error_from(id, e)
   }
-  let outcome = server.resource_registry.read_resource(
-    uri, context, salient_params,
-  ) catch {
-    @types.MCPError::_ as error => {
-      context.cancellation_token.throw_if_cancelled()
-      return jsonrpc_error_from(id, error)
+  guard s.resource_registry.resources.get(uri) is Some(entry) else {
+    return jsonrpc_error_str(id, -32602, "Resource not found: " + uri)
+  }
+  let res = (entry.handler)(ctx, salient) catch {
+    Err::_ as e => {
+      ctx.cancellation_token.throw_if_cancelled()
+      return jsonrpc_error_from(id, e)
     }
-    error => raise error
+    e => raise e
   }
-  context.cancellation_token.throw_if_cancelled()
-  match outcome {
-    @resource.Complete(result) => {
-      let result = result.to_json()
-      ignore(@types.ResourceReadResult::from_json(result)) catch {
+  ctx.cancellation_token.throw_if_cancelled()
+  let out = match res {
+    Ok(o) => o
+    Err(e) => return jsonrpc_error_from(id, e)
+  }
+  ctx.cancellation_token.throw_if_cancelled()
+  match out {
+    @resource.Complete(rr) => {
+      let r = rr.to_json()
+      ignore(ResourceReadResult::from_json(r)) catch {
         _ =>
           return jsonrpc_error_str(
             id, -32603, "Handler returned an invalid resource result",
           )
       }
-      jsonrpc_cacheable_success_str(server, id, result, 30000, "private")
+      jsonrpc_cacheable_success_str(s, id, r, 30000, "private")
     }
-    @resource.InputRequired(input_requests~, state~) => {
-      match check_required_capabilities(params, input_requests) {
-        Some(error) => return jsonrpc_error_from(id, error)
-        None => ()
-      }
-      let blob = seal_request_state(
-        server, context, "resources/read", salient_params, state, input_requests,
-      ) catch {
-        error => return jsonrpc_error_from(id, error)
-      }
-      jsonrpc_input_required_str(
-        server,
-        id,
-        input_requests,
-        request_state=Some(blob),
+    @resource.InputRequired(input_requests~, state~) =>
+      finish_input_required(
+        s, ctx, "resources/read", params, salient, state, input_requests,
       )
-    }
   }
 }
 
 ///|
-fn handle_prompts_list(server : MCPServer, id : @types.RequestId) -> String {
-  let prompts = server.prompt_registry.list_prompts()
-  let prompt_jsons = prompts.map(@types.PromptDefinition::to_json)
-  jsonrpc_cacheable_success_str(
-    server,
+fn handle_prompts_list(s : S, id : RId) -> String {
+  pub_list(
+    s,
     id,
-    Json::object({ "prompts": Json::array(prompt_jsons) }),
-    60000,
-    "public",
+    "prompts",
+    s.prompt_registry.list_prompts().map(PromptDefinition::to_json),
   )
 }
 
 ///|
-async fn handle_prompts_get(
-  server : MCPServer,
-  context : @runtime.RequestContext,
-  params : Json,
-) -> String {
-  let id = context.request_id
-  let name = match extract_json_string(params, "name") {
-    Some(name) => name
-    None => return jsonrpc_error_str(id, -32602, "Missing 'name' parameter")
+async fn handle_prompts_get(s : S, ctx : Ctx, params : Json) -> String {
+  let id = ctx.request_id
+  let (name, args, salient) = match extract_name_args(id, params, "Prompt") {
+    Ok(v) => v
+    Err(e) => return e
   }
-  let arguments = match params {
-    Object(fields) => fields.get("arguments").unwrap_or(Json::object({}))
-    _ =>
-      return jsonrpc_error_str(id, -32602, "Request params must be an object")
+  let ctx = restore_request_context(s, ctx, "prompts/get", params, salient) catch {
+    e => return jsonrpc_error_from(id, e)
   }
-  guard arguments is Object(_) else {
-    return jsonrpc_error_str(id, -32602, "Prompt arguments must be an object")
+  guard s.prompt_registry.prompts.get(name) is Some(entry) else {
+    return jsonrpc_error_str(id, -32601, "Prompt not found: " + name)
   }
-  let salient_params = Json::object({
-    "name": Json::string(name),
-    "arguments": arguments,
-  })
-  let context = restore_request_context(
-    server, context, "prompts/get", params, salient_params,
-  ) catch {
-    error => return jsonrpc_error_from(id, error)
-  }
-  let outcome = server.prompt_registry.get_prompt(name, context, arguments) catch {
-    @types.MCPError::_ as error => {
-      context.cancellation_token.throw_if_cancelled()
-      return jsonrpc_error_from(id, error)
+  let res = (entry.handler)(ctx, args) catch {
+    Err::_ as e => {
+      ctx.cancellation_token.throw_if_cancelled()
+      return jsonrpc_error_from(id, e)
     }
-    error => raise error
+    e => raise e
   }
-  context.cancellation_token.throw_if_cancelled()
-  match outcome {
-    @prompt.Complete(result) => {
-      let result = result.to_json()
-      ignore(@types.GetPromptResult::from_json(result)) catch {
+  ctx.cancellation_token.throw_if_cancelled()
+  let out = match res {
+    Ok(o) => o
+    Err(e) => return jsonrpc_error_from(id, e)
+  }
+  ctx.cancellation_token.throw_if_cancelled()
+  match out {
+    @prompt.Complete(pr) => {
+      let r = pr.to_json()
+      ignore(GetPromptResult::from_json(r)) catch {
         _ =>
           return jsonrpc_error_str(
             id, -32603, "Handler returned an invalid prompt result",
           )
       }
-      jsonrpc_success_str(server, id, result)
+      jsonrpc_success_str(s, id, r)
     }
-    @prompt.InputRequired(input_requests~, state~) => {
-      match check_required_capabilities(params, input_requests) {
-        Some(error) => return jsonrpc_error_from(id, error)
-        None => ()
-      }
-      let blob = seal_request_state(
-        server, context, "prompts/get", salient_params, state, input_requests,
-      ) catch {
-        error => return jsonrpc_error_from(id, error)
-      }
-      jsonrpc_input_required_str(
-        server,
-        id,
-        input_requests,
-        request_state=Some(blob),
+    @prompt.InputRequired(input_requests~, state~) =>
+      finish_input_required(
+        s, ctx, "prompts/get", params, salient, state, input_requests,
       )
-    }
   }
 }
