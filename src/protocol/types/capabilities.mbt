@@ -1,174 +1,134 @@
 ///|
-fn capability_object_map(
-  fields : Map[String, Json],
-  key : String,
-) -> Map[String, Json]? raise MCPError {
-  let values = wire_optional_object(fields, key)
-  match values {
-    Some(values) =>
-      for name, value in values {
-        guard value is Object(_) else {
-          raise InvalidParams("Capability '\{key}.\{name}' must be an object")
-        }
-      }
-    None => ()
+fn cap_omap(f : MapJ, k : String) -> MapJ? raise Err {
+  let vs = w_oobj(f, k)
+  if vs is Some(vs) {
+    for n, v in vs {
+      req_p(v is Object(_), "Capability '\{k}.\{n}' must be an object")
+    }
   }
-  values
+  vs
 }
 
 ///|
-fn capability_put_object(
-  fields : Map[String, Json],
-  key : String,
-  value : Map[String, Json]?,
-) -> Unit {
-  match value {
-    Some(value) => fields.set(key, Json::object(value.copy()))
-    None => ()
-  }
+fn cap_pobj(f : MapJ, k : String, v : MapJ?) -> Unit {
+  let _ = if v is Some(m) { f.set(k, jo(m.copy())) }
 }
+
+///|
+let ccap_k : ArrS = [
+  "experimental", "roots", "sampling", "elicitation", "extensions",
+]
+
+///|
+let scap_k : ArrS = [
+  "experimental", "logging", "completions", "tools", "resources", "prompts", "extensions",
+]
 
 ///|
 pub fn ClientCapabilities::new(
-  experimental? : Map[String, Json],
+  experimental? : MapJ,
   roots? : RootCapabilities,
   sampling? : SamplingCapabilities,
   elicitation? : ElicitationCapabilities,
-  extensions? : Map[String, Json],
-) -> ClientCapabilities {
-  { experimental, roots, sampling, elicitation, extensions, extra_fields: {}, }
+  extensions? : MapJ,
+) -> Self {
+  let extra_fields = Map([])
+  { experimental, roots, sampling, elicitation, extensions, extra_fields, }
 }
 
 ///|
-pub fn ClientCapabilities::from_json(
-  value : Json,
-) -> ClientCapabilities raise MCPError {
-  let fields = wire_object(value)
-  {
-    experimental: capability_object_map(fields, "experimental"),
-    roots: fields.get("roots").map(RootCapabilities::from_json),
-    sampling: fields.get("sampling").map(SamplingCapabilities::from_json),
-    elicitation: fields
-    .get("elicitation")
-    .map(ElicitationCapabilities::from_json),
-    extensions: capability_object_map(fields, "extensions"),
-    extra_fields: wire_extensions(fields, [
-      "experimental", "roots", "sampling", "elicitation", "extensions",
-    ]),
-  }
+pub fn ClientCapabilities::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let _ = if f.is_empty() { return ClientCapabilities::new() }
+  let experimental = cap_omap(f, "experimental")
+  let extensions = cap_omap(f, "extensions")
+  let roots = f.get("roots").map(RootCapabilities::from_json)
+  let extra_fields = w_ext(f, ccap_k)
+  let sampling = f.get("sampling").map(SamplingCapabilities::from_json)
+  let elicitation = f.get("elicitation").map(ElicitationCapabilities::from_json)
+  { experimental, roots, sampling, elicitation, extensions, extra_fields, }
 }
 
 ///|
-pub impl ToJson for ClientCapabilities with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, [
-    "experimental", "roots", "sampling", "elicitation", "extensions",
-  ])
-  capability_put_object(fields, "experimental", self.experimental)
-  capability_put_object(fields, "extensions", self.extensions)
-  match self.roots {
-    Some(value) => fields.set("roots", value.to_json())
-    None => ()
-  }
-  match self.sampling {
-    Some(value) => fields.set("sampling", value.to_json())
-    None => ()
-  }
-  match self.elicitation {
-    Some(value) => fields.set("elicitation", value.to_json())
-    None => ()
-  }
-  Json::object(fields)
+pub fn ClientCapabilities::to_json(s : Self) -> Json {
+  let f = w_ext(s.extra_fields, ccap_k)
+  cap_pobj(f, "experimental", s.experimental)
+  cap_pobj(f, "extensions", s.extensions)
+  w_put(f, "roots", s.roots)
+  w_put(f, "sampling", s.sampling)
+  w_put(f, "elicitation", s.elicitation)
+  jo(f)
 }
 
 ///|
-pub fn RootCapabilities::new(list_changed? : Bool) -> RootCapabilities {
+pub fn RootCapabilities::new(list_changed? : Bool) -> Self {
   { list_changed, extra_fields: {}, }
 }
 
 ///|
-pub fn RootCapabilities::from_json(
-  value : Json,
-) -> RootCapabilities raise MCPError {
-  let fields = wire_object(value)
+pub fn RootCapabilities::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
   {
-    list_changed: wire_optional_bool(fields, "listChanged"),
-    extra_fields: wire_extensions(fields, ["listChanged"]),
+    list_changed: w_obool(f, "listChanged"),
+    extra_fields: w_ext(f, ["listChanged"]),
   }
 }
 
 ///|
-pub impl ToJson for RootCapabilities with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, ["listChanged"])
-  wire_put_bool(fields, "listChanged", self.list_changed)
-  Json::object(fields)
+pub impl ToJson for RootCapabilities with fn to_json(s) {
+  let f = w_ext(s.extra_fields, ["listChanged"])
+  w_pbool(f, "listChanged", s.list_changed)
+  jo(f)
 }
 
 ///|
-pub fn SamplingCapabilities::new(
-  context? : Map[String, Json],
-  tools? : Map[String, Json],
-) -> SamplingCapabilities {
+pub fn SamplingCapabilities::new(context? : MapJ, tools? : MapJ) -> Self {
   { context, tools, extra_fields: {}, }
 }
 
 ///|
-pub fn SamplingCapabilities::from_json(
-  value : Json,
-) -> SamplingCapabilities raise MCPError {
-  let fields = wire_object(value)
-  {
-    context: wire_optional_object(fields, "context"),
-    tools: wire_optional_object(fields, "tools"),
-    extra_fields: wire_extensions(fields, ["context", "tools"]),
-  }
+pub fn SamplingCapabilities::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let (context, tools) = (w_oobj(f, "context"), w_oobj(f, "tools"))
+  { context, tools, extra_fields: w_ext(f, ["context", "tools"]), }
 }
 
 ///|
-pub impl ToJson for SamplingCapabilities with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, ["context", "tools"])
-  capability_put_object(fields, "context", self.context)
-  capability_put_object(fields, "tools", self.tools)
-  Json::object(fields)
+pub impl ToJson for SamplingCapabilities with fn to_json(s) {
+  let f = w_ext(s.extra_fields, ["context", "tools"])
+  ignore((cap_pobj(f, "context", s.context), cap_pobj(f, "tools", s.tools)))
+  jo(f)
 }
 
 ///|
-pub fn ElicitationCapabilities::new(
-  form? : Map[String, Json],
-  url? : Map[String, Json],
-) -> ElicitationCapabilities {
+pub fn ElicitationCapabilities::new(form? : MapJ, url? : MapJ) -> Self {
   { form, url, extra_fields: {}, }
 }
 
 ///|
-pub fn ElicitationCapabilities::from_json(
-  value : Json,
-) -> ElicitationCapabilities raise MCPError {
-  let fields = wire_object(value)
-  {
-    form: wire_optional_object(fields, "form"),
-    url: wire_optional_object(fields, "url"),
-    extra_fields: wire_extensions(fields, ["form", "url"]),
-  }
+pub fn ElicitationCapabilities::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let (form, url) = (w_oobj(f, "form"), w_oobj(f, "url"))
+  { form, url, extra_fields: w_ext(f, ["form", "url"]), }
 }
 
 ///|
-pub impl ToJson for ElicitationCapabilities with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, ["form", "url"])
-  capability_put_object(fields, "form", self.form)
-  capability_put_object(fields, "url", self.url)
-  Json::object(fields)
+pub impl ToJson for ElicitationCapabilities with fn to_json(s) {
+  let f = w_ext(s.extra_fields, ["form", "url"])
+  ignore((cap_pobj(f, "form", s.form), cap_pobj(f, "url", s.url)))
+  jo(f)
 }
 
 ///|
 pub fn ServerCapabilities::new(
-  experimental? : Map[String, Json],
-  logging? : Map[String, Json],
-  completions? : Map[String, Json],
+  experimental? : MapJ,
+  logging? : MapJ,
+  completions? : MapJ,
   tools? : ToolCapabilities,
   resources? : ResourceCapabilities,
   prompts? : PromptCapabilities,
-  extensions? : Map[String, Json],
-) -> ServerCapabilities {
+  extensions? : MapJ,
+) -> Self {
   {
     experimental,
     logging,
@@ -177,148 +137,106 @@ pub fn ServerCapabilities::new(
     resources,
     prompts,
     extensions,
-    extra_fields: {},
+    extra_fields: Map([]),
   }
 }
 
 ///|
-pub fn ServerCapabilities::from_json(
-  value : Json,
-) -> ServerCapabilities raise MCPError {
-  let fields = wire_object(value)
+pub fn ServerCapabilities::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let experimental = cap_omap(f, "experimental")
+  let extensions = cap_omap(f, "extensions")
+  let (logging, completions) = (w_oobj(f, "logging"), w_oobj(f, "completions"))
   {
-    experimental: capability_object_map(fields, "experimental"),
-    logging: wire_optional_object(fields, "logging"),
-    completions: wire_optional_object(fields, "completions"),
-    tools: fields.get("tools").map(ToolCapabilities::from_json),
-    resources: fields.get("resources").map(ResourceCapabilities::from_json),
-    prompts: fields.get("prompts").map(PromptCapabilities::from_json),
-    extensions: capability_object_map(fields, "extensions"),
-    extra_fields: wire_extensions(fields, [
-      "experimental", "logging", "completions", "tools", "resources", "prompts",
-      "extensions",
-    ]),
+    experimental,
+    logging,
+    completions,
+    tools: f.get("tools").map(ToolCapabilities::from_json),
+    resources: f.get("resources").map(ResourceCapabilities::from_json),
+    prompts: f.get("prompts").map(PromptCapabilities::from_json),
+    extensions,
+    extra_fields: w_ext(f, scap_k),
   }
 }
 
 ///|
-pub impl ToJson for ServerCapabilities with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, [
-    "experimental", "logging", "completions", "tools", "resources", "prompts", "extensions",
-  ])
-  capability_put_object(fields, "experimental", self.experimental)
-  capability_put_object(fields, "logging", self.logging)
-  capability_put_object(fields, "completions", self.completions)
-  capability_put_object(fields, "extensions", self.extensions)
-  match self.tools {
-    Some(value) => fields.set("tools", value.to_json())
-    None => ()
-  }
-  match self.resources {
-    Some(value) => fields.set("resources", value.to_json())
-    None => ()
-  }
-  match self.prompts {
-    Some(value) => fields.set("prompts", value.to_json())
-    None => ()
-  }
-  Json::object(fields)
+pub fn ServerCapabilities::to_json(s : Self) -> Json {
+  let f = w_ext(s.extra_fields, scap_k)
+  cap_pobj(f, "experimental", s.experimental)
+  cap_pobj(f, "logging", s.logging)
+  cap_pobj(f, "completions", s.completions)
+  cap_pobj(f, "extensions", s.extensions)
+  w_put(f, "tools", s.tools)
+  w_put(f, "resources", s.resources)
+  w_put(f, "prompts", s.prompts)
+  jo(f)
 }
 
 ///|
-pub fn ToolCapabilities::new(list_changed? : Bool) -> ToolCapabilities {
+pub fn ToolCapabilities::new(list_changed? : Bool) -> Self {
   { list_changed, extra_fields: {}, }
 }
 
 ///|
-pub fn ToolCapabilities::from_json(
-  value : Json,
-) -> ToolCapabilities raise MCPError {
-  let fields = wire_object(value)
+pub fn ToolCapabilities::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
   {
-    list_changed: wire_optional_bool(fields, "listChanged"),
-    extra_fields: wire_extensions(fields, ["listChanged"]),
+    list_changed: w_obool(f, "listChanged"),
+    extra_fields: w_ext(f, ["listChanged"]),
   }
 }
 
 ///|
-pub impl ToJson for ToolCapabilities with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, ["listChanged"])
-  wire_put_bool(fields, "listChanged", self.list_changed)
-  Json::object(fields)
+pub impl ToJson for ToolCapabilities with fn to_json(s) {
+  let f = w_ext(s.extra_fields, ["listChanged"])
+  w_pbool(f, "listChanged", s.list_changed)
+  jo(f)
 }
 
 ///|
-pub fn PromptCapabilities::new(list_changed? : Bool) -> PromptCapabilities {
+pub fn PromptCapabilities::new(list_changed? : Bool) -> Self {
   { list_changed, extra_fields: {}, }
 }
 
 ///|
-pub fn PromptCapabilities::from_json(
-  value : Json,
-) -> PromptCapabilities raise MCPError {
-  let fields = wire_object(value)
+pub fn PromptCapabilities::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
   {
-    list_changed: wire_optional_bool(fields, "listChanged"),
-    extra_fields: wire_extensions(fields, ["listChanged"]),
+    list_changed: w_obool(f, "listChanged"),
+    extra_fields: w_ext(f, ["listChanged"]),
   }
 }
 
 ///|
-pub impl ToJson for PromptCapabilities with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, ["listChanged"])
-  wire_put_bool(fields, "listChanged", self.list_changed)
-  Json::object(fields)
+pub impl ToJson for PromptCapabilities with fn to_json(s) {
+  let f = w_ext(s.extra_fields, ["listChanged"])
+  w_pbool(f, "listChanged", s.list_changed)
+  jo(f)
 }
 
 ///|
 pub fn ResourceCapabilities::new(
   subscribe? : Bool,
   list_changed? : Bool,
-) -> ResourceCapabilities {
+) -> Self {
   { subscribe, list_changed, extra_fields: {}, }
 }
 
 ///|
-pub fn ResourceCapabilities::from_json(
-  value : Json,
-) -> ResourceCapabilities raise MCPError {
-  let fields = wire_object(value)
+pub fn ResourceCapabilities::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let subscribe = w_obool(f, "subscribe")
   {
-    subscribe: wire_optional_bool(fields, "subscribe"),
-    list_changed: wire_optional_bool(fields, "listChanged"),
-    extra_fields: wire_extensions(fields, ["subscribe", "listChanged"]),
+    subscribe,
+    list_changed: w_obool(f, "listChanged"),
+    extra_fields: w_ext(f, ["subscribe", "listChanged"]),
   }
 }
 
 ///|
-pub impl ToJson for ResourceCapabilities with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, ["subscribe", "listChanged"])
-  wire_put_bool(fields, "subscribe", self.subscribe)
-  wire_put_bool(fields, "listChanged", self.list_changed)
-  Json::object(fields)
+pub impl ToJson for ResourceCapabilities with fn to_json(s) {
+  let f = w_ext(s.extra_fields, ["subscribe", "listChanged"])
+  w_pbool(f, "subscribe", s.subscribe)
+  w_pbool(f, "listChanged", s.list_changed)
+  jo(f)
 }
-
-///|
-pub extend ClientCapabilities with ToJson::{to_json}
-
-///|
-pub extend ServerCapabilities with ToJson::{to_json}
-
-///|
-pub extend RootCapabilities with ToJson::{to_json}
-
-///|
-pub extend SamplingCapabilities with ToJson::{to_json}
-
-///|
-pub extend ElicitationCapabilities with ToJson::{to_json}
-
-///|
-pub extend ToolCapabilities with ToJson::{to_json}
-
-///|
-pub extend ResourceCapabilities with ToJson::{to_json}
-
-///|
-pub extend PromptCapabilities with ToJson::{to_json}

@@ -1,84 +1,74 @@
 ///|
-/// Check the restricted wire union, not arbitrary JSON Schema keywords.
-/// Unknown fields remain available for extensions; runtime compilation decides
-/// whether any additional validation keywords can actually be enforced.
-fn check_elicitation_schema(value : Json) -> Unit raise MCPError {
-  let fields = wire_object(value)
-  guard fields.get("type") is Some(String("object")) else {
-    raise InvalidParams("Elicitation requestedSchema.type must be object")
-  }
-  ignore(wire_optional_string(fields, "$schema"))
-  ignore(wire_optional_strings(fields, "required"))
-  guard fields.get("properties") is Some(Object(properties)) else {
-    raise InvalidParams("Elicitation requestedSchema requires properties")
-  }
-  for _, property in properties {
-    check_elicitation_property(property)
-  }
-}
-
-///|
-fn check_elicitation_property(value : Json) -> Unit raise MCPError {
-  let fields = wire_object(value)
-  ignore(wire_optional_string(fields, "title"))
-  ignore(wire_optional_string(fields, "description"))
-  match wire_string(fields, "type") {
-    "string" => {
-      ignore(wire_optional_string(fields, "default"))
-      ignore(wire_optional_exact_number(fields, "minLength"))
-      ignore(wire_optional_exact_number(fields, "maxLength"))
-      match wire_optional_string(fields, "format") {
-        None | Some("email" | "uri" | "date" | "date-time") => ()
-        Some(_) => raise InvalidParams("Invalid elicitation string format")
-      }
-      ignore(wire_optional_strings(fields, "enum"))
-      ignore(wire_optional_strings(fields, "enumNames"))
-      if fields.contains("oneOf") {
-        check_elicitation_options(fields, "oneOf")
-      }
+fn check_elicitation_schema(value : Json) -> Unit raise Err {
+  let root = w_obj(value)
+  req_p(
+    root.get("type") is Some(String("object")),
+    "Elicitation requestedSchema.type must be object",
+  )
+  ignore((w_ostr(root, "$schema"), w_ostrs(root, "required")))
+  let props = opt_p(
+    w_oobj(root, "properties"),
+    "Elicitation requestedSchema requires properties",
+  )
+  let chk_opts = (f : MapJ, k : String) => {
+    guard f.get(k) is Some(Array(os)) else {
+      raise InvalidParams("Elicitation '" + k + "' must be an array")
     }
-    "number" | "integer" => {
-      ignore(wire_optional_exact_number(fields, "minimum"))
-      ignore(wire_optional_exact_number(fields, "maximum"))
-      ignore(wire_optional_exact_number(fields, "default"))
+    for o in os {
+      let of = w_obj(o)
+      ignore((w_str(of, "const"), w_str(of, "title")))
     }
-    "boolean" => ignore(wire_optional_bool(fields, "default"))
-    "array" => {
-      ignore(wire_optional_exact_number(fields, "minItems"))
-      ignore(wire_optional_exact_number(fields, "maxItems"))
-      ignore(wire_optional_strings(fields, "default"))
-      guard fields.get("items") is Some(Object(items)) else {
-        raise InvalidParams("Elicitation multi-select requires items")
+  }
+  for _, prop in props {
+    let pf = w_obj(prop)
+    ignore((w_ostr(pf, "title"), w_ostr(pf, "description")))
+    match w_str(pf, "type") {
+      "string" => {
+        ignore((w_ostr(pf, "default"), w_onum(pf, "minLength")))
+        ignore(
+          (
+            w_onum(pf, "maxLength"),
+            w_ostrs(pf, "enum"),
+            w_ostrs(pf, "enumNames"),
+          ),
+        )
+        let _ = if w_ostr(pf, "format") is Some(fmt) &&
+          !(fmt is ("email" | "uri" | "date" | "date-time")) {
+          raise InvalidParams("Invalid elicitation string format")
+        }
+        let _ = if pf.contains("oneOf") { chk_opts(pf, "oneOf") }
       }
-      if items.contains("anyOf") {
-        check_elicitation_options(items, "anyOf")
-      } else {
-        guard items.get("type") is Some(String("string")) &&
-          wire_optional_strings(items, "enum") is Some(_) else {
-          raise InvalidParams(
+      "number" | "integer" =>
+        ignore(
+          (w_onum(pf, "minimum"), w_onum(pf, "maximum"), w_onum(pf, "default")),
+        )
+      "boolean" => ignore(w_obool(pf, "default"))
+      "array" => {
+        ignore(
+          (
+            w_onum(pf, "minItems"),
+            w_onum(pf, "maxItems"),
+            w_ostrs(pf, "default"),
+          ),
+        )
+        let it = opt_p(
+          w_oobj(pf, "items"),
+          "Elicitation multi-select requires items",
+        )
+        if it.contains("anyOf") {
+          chk_opts(it, "anyOf")
+        } else {
+          req_p(
+            it.get("type") is Some(String("string")) &&
+            w_ostrs(it, "enum") is Some(_),
             "Elicitation multi-select requires string enum items",
           )
         }
       }
+      _ =>
+        raise InvalidParams(
+          "Elicitation properties must be primitive or multi-select enums",
+        )
     }
-    _ =>
-      raise InvalidParams(
-        "Elicitation properties must be primitive or multi-select enums",
-      )
-  }
-}
-
-///|
-fn check_elicitation_options(
-  fields : Map[String, Json],
-  keyword : String,
-) -> Unit raise MCPError {
-  guard fields.get(keyword) is Some(Array(options)) else {
-    raise InvalidParams("Elicitation '" + keyword + "' must be an array")
-  }
-  for option in options {
-    let fields = wire_object(option)
-    ignore(wire_string(fields, "const"))
-    ignore(wire_string(fields, "title"))
   }
 }

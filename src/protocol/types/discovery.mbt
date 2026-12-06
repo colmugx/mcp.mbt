@@ -1,8 +1,7 @@
 ///|
-/// Full discovery result, including cache hints and server identity metadata.
 #derive(Debug, Eq)
 pub(all) struct DiscoverResult {
-  supported_versions : Array[String]
+  supported_versions : ArrS
   capabilities : ServerCapabilities
   instructions : String?
   metadata : ResultMetadata
@@ -10,50 +9,42 @@ pub(all) struct DiscoverResult {
 
 ///|
 pub fn DiscoverResult::new(
-  supported_versions : Array[String],
+  supported_versions : ArrS,
   capabilities : ServerCapabilities,
   instructions? : String,
   metadata~ : ResultMetadata = ResultMetadata::empty(),
-) -> DiscoverResult {
+) -> Self {
   { supported_versions, capabilities, instructions, metadata, }
 }
 
 ///|
-pub fn DiscoverResult::from_json(value : Json) -> DiscoverResult raise MCPError {
-  let fields = wire_object(value)
-  let supported_versions = wire_optional_strings(fields, "supportedVersions").unwrap_or_else(() => {
-      raise InvalidParams("Missing supportedVersions")
-    },
+pub fn DiscoverResult::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let supported_versions = opt_p(
+    w_ostrs(f, "supportedVersions"),
+    "Missing supportedVersions",
   )
-  let capabilities = match fields.get("capabilities") {
-    Some(value) => ServerCapabilities::from_json(value)
-    None => raise InvalidParams("Missing capabilities")
-  }
-  {
-    supported_versions,
-    capabilities,
-    instructions: wire_optional_string(fields, "instructions"),
-    metadata: ResultMetadata::from_json(value, body_fields=[
-      "supportedVersions", "capabilities", "instructions",
-    ]),
-  }
+  let capabilities = ServerCapabilities::from_json(
+    opt_p(f.get("capabilities"), "Missing capabilities"),
+  )
+  let instructions = w_ostr(f, "instructions")
+  let metadata = ResultMetadata::from_json(v, body_fields=[
+    "supportedVersions", "capabilities", "instructions",
+  ])
+  { supported_versions, capabilities, instructions, metadata, }
 }
 
 ///|
-pub impl ToJson for DiscoverResult with fn to_json(self) {
-  let fields = self.metadata.to_fields()
-  fields.set("supportedVersions", Json(self.supported_versions))
-  fields.set("capabilities", self.capabilities.to_json())
-  fields.remove("instructions")
-  wire_put_string(fields, "instructions", self.instructions)
-  Json::object(fields)
+pub fn DiscoverResult::to_json(s : Self) -> Json {
+  let f = s.metadata.to_fields()
+  p2(
+    f,
+    "supportedVersions",
+    Json(s.supported_versions),
+    "capabilities",
+    s.capabilities.to_json(),
+  )
+  f.remove("instructions")
+  w_pstr(f, "instructions", s.instructions)
+  jo(f)
 }
-
-///|
-pub extend DiscoverResult with ToJson::{to_json}
-
-///|
-pub extend DiscoverResult with Eq::{equal, not_equal}
-
-///|
-pub extend DiscoverResult with @moonbitlang/core/debug.Debug::{to_repr}

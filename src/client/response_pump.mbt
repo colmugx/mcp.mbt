@@ -1,77 +1,61 @@
 ///|
-/// One reader owns the transport while every caller waits on its own id-routed queue.
-async fn MCPClient::pump_direct_responses(
-  self : MCPClient,
-  group : @async.TaskGroup,
-) -> Unit {
-  self.receive_mutex.acquire()
-  defer self.receive_mutex.release()
-  while !self.response_map.is_empty() && !self.event_loop_started {
-    let message = self.transport.receive_decoded() catch {
-      error => {
+async fn MCPClient::pump_direct_responses(s : Self, group : TaskGroup) -> Unit {
+  s.receive_mutex.acquire()
+  defer s.receive_mutex.release()
+  while !s.response_map.is_empty() && !s.event_loop_started {
+    let msg = s.transport.receive_decoded() catch {
+      e =>
         if @async.is_being_cancelled() {
-          raise error
+          raise e
+        } else {
+          return s.close_pending_response_queues()
         }
-        self.close_pending_response_queues()
-        return
-      }
     }
-    match message {
-      Some((raw, parsed)) => self.route_received_message(raw, parsed, group)
-      None => {
-        self.close_pending_response_queues()
-        return
-      }
+    match msg {
+      Some((raw, parsed)) => s.route_received_message(raw, parsed, group)
+      None => return s.close_pending_response_queues()
     }
   }
 }
 
 ///|
-fn MCPClient::close_pending_response_queues(self : MCPClient) -> Unit {
-  let queues = self.response_map.values().collect()
-  self.response_map.clear()
-  for queue in queues {
-    queue.close(clear=true)
+fn MCPClient::close_pending_response_queues(s : Self) -> Unit {
+  let qs = s.response_map.values().collect()
+  s.response_map.clear()
+  for q in qs {
+    q.close(clear=true)
   }
 }
 
 ///|
 fn MCPClient::route_received_message(
-  self : MCPClient,
-  message : String,
+  s : Self,
+  raw : String,
   parsed : Json,
-  group : @async.TaskGroup,
+  group : TaskGroup,
 ) -> Unit {
-  guard parsed is Object(obj) else {
-    self.close_pending_response_queues()
-    return
-  }
-  if obj.get("method") is Some(_) && obj.get("id") is Some(_) {
-    if self.legacy_mode {
-      self.handle_server_request(obj, group)
+  guard parsed is Object(o) else { return s.close_pending_response_queues() }
+  if o.get("method") is Some(_) && o.get("id") is Some(id) {
+    if s.legacy_mode {
+      s.handle_server_request(o, group)
     } else {
-      let id = obj.get("id").unwrap_or(Json::null())
-      let response = jsonrpc_error_str(
+      let r = jsonrpc_error_str(
         id, -32601, "method not found: server-initiated requests were removed in MCP 2026-07-28, use MRTR inputRequests",
       )
-      group.spawn_bg(() => self.transport.send(response) catch { _ => () })
+      group.spawn_bg(() => s.transport.send(r) catch { _ => () })
     }
-  } else if obj.get("method") is Some(String(method_name)) {
-    let notification : @types.Notification = {
-      method_name,
-      params: obj.get("params"),
+  } else if o.get("method") is Some(String(method_name)) {
+    let params = o.get("params")
+    if extract_subscription_id(params) is Some(sid) &&
+      s.subscription_handlers.get(sid) is Some(h) {
+      h(params.unwrap_or(Json::null()))
+    } else {
+      handle_server_notification(s.notification_handlers, {
+        method_name,
+        params,
+      })
     }
-    match extract_subscription_id(notification.params) {
-      Some(sub_id) =>
-        match self.subscription_handlers.get(sub_id) {
-          Some(handler) => handler(notification.params.unwrap_or(Json::null()))
-          None =>
-            handle_server_notification(self.notification_handlers, notification)
-        }
-      None =>
-        handle_server_notification(self.notification_handlers, notification)
-    }
-  } else if obj.get("id") is Some(_) {
-    self.dispatch_response(message, obj, parsed)
+  } else if o.get("id") is Some(_) {
+    s.dispatch_response(raw, o, parsed)
   }
 }

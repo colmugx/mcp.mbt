@@ -21,65 +21,42 @@ pub fn ResourceDefinition::new(
   size? : Int32,
   icons? : Array[Icon],
   metadata~ : ContentMetadata = ContentMetadata::empty(),
-) -> ResourceDefinition {
-  {
+) -> Self {
+  let size = size.map(JsonInteger::from_int)
+  { uri, name, title, description, mime_type, size, icons, metadata, }
+}
+
+///|
+let res_def_k : ArrS = [
+  "uri", "name", "title", "description", "mimeType", "size", "icons",
+]
+
+///|
+pub fn ResourceDefinition::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let { uri, name, title, description, mime_type, size, icons, } = ResourceLinkData::from_fields(
+    f,
+  )
+  let metadata = ContentMetadata::from_fields(f, res_def_k)
+  { uri, name, title, description, mime_type, size, icons, metadata, }
+}
+
+///|
+pub impl ToJson for ResourceDefinition with fn to_json(s) {
+  let f = s.metadata.fields(res_def_k)
+  let { uri, name, title, description, mime_type, size, icons, .. } = s
+  let l : ResourceLinkData = {
     uri,
     name,
     title,
     description,
     mime_type,
-    size: size.map(JsonInteger::from_int),
+    size,
     icons,
-    metadata,
   }
+  l.put_fields(f)
+  jo(f)
 }
-
-///|
-pub fn ResourceDefinition::from_json(
-  value : Json,
-) -> ResourceDefinition raise MCPError {
-  let fields = wire_object(value)
-  let link = ResourceLinkData::from_fields(fields)
-  {
-    uri: link.uri,
-    name: link.name,
-    title: link.title,
-    description: link.description,
-    mime_type: link.mime_type,
-    size: link.size,
-    icons: link.icons,
-    metadata: ContentMetadata::from_fields(fields, [
-      "uri", "name", "title", "description", "mimeType", "size", "icons",
-    ]),
-  }
-}
-
-///|
-pub impl ToJson for ResourceDefinition with fn to_json(self) {
-  let fields = self.metadata.fields([
-    "uri", "name", "title", "description", "mimeType", "size", "icons",
-  ])
-  let link : ResourceLinkData = {
-    uri: self.uri,
-    name: self.name,
-    title: self.title,
-    description: self.description,
-    mime_type: self.mime_type,
-    size: self.size,
-    icons: self.icons,
-  }
-  link.put_fields(fields)
-  Json::object(fields)
-}
-
-///|
-pub extend ResourceDefinition with Eq::{equal, not_equal}
-
-///|
-pub extend ResourceDefinition with Debug::{to_repr}
-
-///|
-pub extend ResourceDefinition with ToJson::{to_json}
 
 ///|
 #derive(Debug, Eq)
@@ -102,54 +79,33 @@ pub fn ResourceTemplateDefinition::new(
   mime_type? : String,
   icons? : Array[Icon],
   metadata~ : ContentMetadata = ContentMetadata::empty(),
-) -> ResourceTemplateDefinition {
+) -> Self {
   { uri_template, name, title, description, mime_type, icons, metadata, }
 }
 
 ///|
-pub fn ResourceTemplateDefinition::from_json(
-  value : Json,
-) -> ResourceTemplateDefinition raise MCPError {
-  let fields = wire_object(value)
-  {
-    uri_template: wire_string(fields, "uriTemplate"),
-    name: wire_string(fields, "name"),
-    title: wire_optional_string(fields, "title"),
-    description: wire_optional_string(fields, "description"),
-    mime_type: wire_optional_string(fields, "mimeType"),
-    icons: match fields.get("icons") {
-      Some(Array(values)) => Some(values.map(Icon::from_json))
-      None => None
-      _ => raise InvalidParams("Invalid resource template icons")
-    },
-    metadata: ContentMetadata::from_fields(fields, [
-      "uriTemplate", "name", "title", "description", "mimeType", "icons",
-    ]),
-  }
+let tpl_k : ArrS = [
+  "uriTemplate", "name", "title", "description", "mimeType", "icons",
+]
+
+///|
+pub fn ResourceTemplateDefinition::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let uri_template = w_str(f, "uriTemplate")
+  let name = w_str(f, "name")
+  let title = w_ostr(f, "title")
+  let description = w_ostr(f, "description")
+  let mime_type = w_ostr(f, "mimeType")
+  let icons = w_oarr(f, "icons", Icon::from_json)
+  let metadata = ContentMetadata::from_fields(f, tpl_k)
+  { uri_template, name, title, description, mime_type, icons, metadata, }
 }
 
 ///|
-pub impl ToJson for ResourceTemplateDefinition with fn to_json(self) {
-  let fields = self.metadata.fields([
-    "uriTemplate", "name", "title", "description", "mimeType", "icons",
-  ])
-  fields.set("uriTemplate", Json::string(self.uri_template))
-  fields.set("name", Json::string(self.name))
-  wire_put_string(fields, "title", self.title)
-  wire_put_string(fields, "description", self.description)
-  wire_put_string(fields, "mimeType", self.mime_type)
-  match self.icons {
-    Some(values) => fields.set("icons", Json::array(values.map(Icon::to_json)))
-    None => ()
-  }
-  Json::object(fields)
+pub fn ResourceTemplateDefinition::to_json(s : Self) -> Json {
+  let f = s.metadata.fields(tpl_k)
+  p2(f, "uriTemplate", js(s.uri_template), "name", js(s.name))
+  ps2(f, "title", s.title, "description", s.description)
+  ignore((w_pstr(f, "mimeType", s.mime_type), w_put(f, "icons", s.icons)))
+  jo(f)
 }
-
-///|
-pub extend ResourceTemplateDefinition with Eq::{equal, not_equal}
-
-///|
-pub extend ResourceTemplateDefinition with Debug::{to_repr}
-
-///|
-pub extend ResourceTemplateDefinition with ToJson::{to_json}

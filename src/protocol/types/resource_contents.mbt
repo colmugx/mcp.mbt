@@ -6,33 +6,21 @@ pub(all) enum ResourceData {
 }
 
 ///|
-pub extend ResourceData with Eq::{equal, not_equal}
-
-///|
-pub extend ResourceData with Debug::{to_repr}
-
-///|
 #derive(Eq, Debug)
 pub(all) struct ResourceContents {
   uri : String
   mime_type : String?
   data : ResourceData
-  meta : Map[String, Json]?
-  extensions : Map[String, Json]
+  meta : MapJ?
+  extensions : MapJ
 }
-
-///|
-pub extend ResourceContents with Eq::{equal, not_equal}
-
-///|
-pub extend ResourceContents with Debug::{to_repr}
 
 ///|
 pub fn ResourceContents::text(
   text : String,
   uri~ : String,
   mime_type? : String,
-) -> ResourceContents {
+) -> Self {
   { uri, mime_type, data: Text(text), meta: None, extensions: {}, }
 }
 
@@ -41,45 +29,41 @@ pub fn ResourceContents::blob(
   blob : String,
   uri~ : String,
   mime_type? : String,
-) -> ResourceContents {
+) -> Self {
   { uri, mime_type, data: Blob(blob), meta: None, extensions: {}, }
 }
 
 ///|
-pub fn ResourceContents::from_json(
-  value : Json,
-) -> ResourceContents raise MCPError {
-  let fields = wire_object(value)
-  // The wire union permits extra properties, including both text and blob.
-  // Prefer text when both are valid; keep the alternate field in extensions.
-  let (data, owned) = match fields.get("text") {
-    Some(String(text)) => (ResourceData::Text(text), "text")
-    _ => (ResourceData::Blob(wire_string(fields, "blob")), "blob")
+pub fn ResourceContents::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let (data, owned) = if f.get("text") is Some(String(t)) {
+    (ResourceData::Text(t), "text")
+  } else {
+    (ResourceData::Blob(w_str(f, "blob")), "blob")
   }
+  let uri = w_str(f, "uri")
   {
-    uri: wire_string(fields, "uri"),
-    mime_type: wire_optional_string(fields, "mimeType"),
+    uri,
+    mime_type: w_ostr(f, "mimeType"),
     data,
-    meta: wire_optional_object(fields, "_meta"),
-    extensions: wire_extensions(fields, ["uri", "mimeType", "_meta", owned]),
+    meta: w_oobj(f, "_meta"),
+    extensions: w_ext(f, ["uri", "mimeType", "_meta", owned]),
   }
 }
 
 ///|
-pub impl ToJson for ResourceContents with fn to_json(self) {
-  let fields = wire_extensions(self.extensions, ["uri", "mimeType", "_meta"])
-  fields.set("uri", Json::string(self.uri))
-  wire_put_string(fields, "mimeType", self.mime_type)
-  wire_put_meta(fields, self.meta)
-  match self.data {
-    Text(text) => fields.set("text", Json::string(text))
-    Blob(blob) => fields.set("blob", Json::string(blob))
+pub impl ToJson for ResourceContents with fn to_json(s) {
+  let f = w_ext(s.extensions, ["uri", "mimeType", "_meta"])
+  f.set("uri", js(s.uri))
+  w_pstr(f, "mimeType", s.mime_type)
+  w_pmeta(f, s.meta)
+  let _ = if s.data is Text(t) {
+    f["text"] = js(t)
+  } else if s.data is Blob(b) {
+    f["blob"] = js(b)
   }
-  Json::object(fields)
+  jo(f)
 }
-
-///|
-pub extend ResourceContents with ToJson::{to_json}
 
 ///|
 #derive(Eq, Debug)
@@ -94,52 +78,21 @@ pub(all) struct ResourceLinkData {
 }
 
 ///|
-pub extend ResourceLinkData with Eq::{equal, not_equal}
-
-///|
-pub extend ResourceLinkData with Debug::{to_repr}
-
-///|
-fn ResourceLinkData::from_fields(
-  fields : Map[String, Json],
-) -> ResourceLinkData raise MCPError {
-  let size = if fields.contains("size") {
-    Some(wire_integer(fields, "size"))
-  } else {
-    None
-  }
-  {
-    uri: wire_string(fields, "uri"),
-    name: wire_string(fields, "name"),
-    title: wire_optional_string(fields, "title"),
-    description: wire_optional_string(fields, "description"),
-    mime_type: wire_optional_string(fields, "mimeType"),
-    size,
-    icons: match fields.get("icons") {
-      None => None
-      Some(Array(icons)) => Some(icons.map(Icon::from_json))
-      _ => raise InvalidParams("Invalid resource icons array")
-    },
-  }
+fn ResourceLinkData::from_fields(f : MapJ) -> Self raise Err {
+  let uri = w_str(f, "uri")
+  let name = w_str(f, "name")
+  let title = w_ostr(f, "title")
+  let description = w_ostr(f, "description")
+  let mime_type = w_ostr(f, "mimeType")
+  let (size, icons) = (w_oint(f, "size"), w_oarr(f, "icons", Icon::from_json))
+  { uri, name, title, description, mime_type, size, icons, }
 }
 
 ///|
-fn ResourceLinkData::put_fields(
-  self : ResourceLinkData,
-  fields : Map[String, Json],
-) -> Unit {
-  fields.set("uri", Json::string(self.uri))
-  fields.set("name", Json::string(self.name))
-  wire_put_string(fields, "title", self.title)
-  wire_put_string(fields, "description", self.description)
-  wire_put_string(fields, "mimeType", self.mime_type)
-  match self.size {
-    Some(size) => fields.set("size", size.to_json())
-    None => ()
-  }
-  match self.icons {
-    Some(icons) =>
-      fields.set("icons", Json::array(icons.map(icon => icon.to_json())))
-    None => ()
-  }
+fn ResourceLinkData::put_fields(s : Self, f : MapJ) -> Unit {
+  p2(f, "uri", js(s.uri), "name", js(s.name))
+  ps2(f, "title", s.title, "description", s.description)
+  w_pstr(f, "mimeType", s.mime_type)
+  w_pjson(f, "size", s.size.map(JsonInteger::to_json))
+  w_put(f, "icons", s.icons)
 }
