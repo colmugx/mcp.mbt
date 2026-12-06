@@ -5,5 +5,5 @@ import {
   "moonbitlang/core/string",
   "moonbitlang/core/encoding/utf8",
   "cc06b/mooncry/lib" @mooncry,
-  "gmlewis/base64",
+  "moonbitlang/core/encoding/base64",
 }

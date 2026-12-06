@@ -1,11 +1,11 @@
 ///|
 pub fn encode_base64(bytes : Bytes) -> String {
-  @base64.std_encode2str(FixedArray::makei(bytes.length(), i => bytes[i]))
+  @base64.encode(bytes)
 }
 
 ///|
 pub fn decode_base64(s : String) -> Bytes? {
-  Some(@base64.std_decode2bytes(s)) catch {
+  Some(@base64.decode(s)) catch {
     _ => None
   }
 }

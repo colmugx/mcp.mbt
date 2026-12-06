@@ -111,15 +111,12 @@ pub extend AesGcmStateCodec with RequestStateCodec::{seal, open}
 
 ///|
 fn base64url_encode(data : Bytes) -> String {
-  @base64.url_encode2str(
-    FixedArray::makei(data.length(), i => data[i]),
-    no_padding=true,
-  )
+  @base64.encode(data, padding=false, url_safe=true)
 }
 
 ///|
 fn base64url_decode(encoded : String) -> Bytes {
-  @base64.url_decode2bytes(encoded, no_padding=true) catch {
+  @base64.decode(encoded, url_safe=true) catch {
     _ => b""
   }
 }

@@ -2,7 +2,7 @@ import {
   "colmugx/mcp/protocol/types",
   "colmugx/mcp/runtime",
   "colmugx/mcp/validation",
-  "gmlewis/base64",
+  "moonbitlang/core/encoding/base64",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
   "moonbitlang/core/encoding/utf8",

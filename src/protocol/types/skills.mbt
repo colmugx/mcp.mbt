@@ -164,7 +164,7 @@ pub fn SkillResource::verify(s : Self, c : ResourceContents) -> Bytes raise Err 
       @utf8.encode(t)
     }
     Blob(b) =>
-      @base64.std_decode2bytes(b) catch {
+      @base64.decode(b) catch {
         _ => raise InvalidParams("Invalid base64 skill resource")
       }
   }
