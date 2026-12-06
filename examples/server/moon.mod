@@ -3,7 +3,7 @@ name = "colmugx/mcp-example-server"
 version = "0.1.0"
 
 import {
-  "colmugx/mcp@0.21.0",
+  "colmugx/mcp@0.22.0",
 }
 
 readme = "README.mbt.md"

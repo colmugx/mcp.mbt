@@ -1,11 +1,10 @@
 name = "colmugx/mcp"
 
-version = "0.21.0"
+version = "0.22.0"
 
 import {
   "cc06b/mooncry@0.95.0",
-  "gmlewis/base64@0.16.15",
-  "colmugx/json-schema@0.2.0",
+  "colmugx/json-schema@0.3.0",
 }
 
 readme = "README.mbt.md"
