@@ -2,18 +2,19 @@
 fn collect_skill_directories(
   path : StringView,
   prefix : String,
-  definitions : Map[String, @types.ResourceDefinition],
+  defs : Map[String, ResourceDefinition],
 ) -> Unit {
   lexmatch path {
-    (re"^[^/]+" as segment, after=rest) => {
-      let name = segment.to_owned()
+    (re"^[^/]+" as seg, after=rest) => {
+      let name = seg.to_owned()
       let uri = prefix + name
-      definitions.set(
+      defs[uri] = ResourceDefinition::new(
         uri,
-        @types.ResourceDefinition::new(uri, name, mime_type="inode/directory"),
+        name,
+        mime_type="inode/directory",
       )
-      if rest.length() > 0 {
-        collect_skill_directories(rest[1:], uri + "/", definitions)
+      let _ = if rest.length() > 0 {
+        collect_skill_directories(rest[1:], uri + "/", defs)
       }
     }
     _ => ()
@@ -22,52 +23,41 @@ fn collect_skill_directories(
 
 ///|
 fn ResourceRegistry::read_directory(
-  self : ResourceRegistry,
+  s : Self,
   uri : String,
-) -> Array[@types.ResourceDefinition] raise @types.MCPError {
+) -> Array[ResourceDefinition] raise Err {
   guard !uri.has_suffix("/") &&
-    self.resources.get(uri) is Some(entry) &&
-    entry.definition.mime_type == Some("inode/directory") else {
+    s.resources.get(uri) is Some(e) &&
+    e.definition.mime_type == Some("inode/directory") else {
     raise @types.InvalidParams(uri + " is not a directory resource")
   }
-  let prefix = uri + "/"
-  let children : Array[@types.ResourceDefinition] = []
-  for _, child in self.resources {
-    let definition = child.definition
-    if definition.uri.has_prefix(prefix) &&
-      definition.uri[prefix.length():] =~ re"^[^/]+$" {
-      children.push(definition)
+  let (pfx, out) : (String, Array[ResourceDefinition]) = (uri + "/", [])
+  for _, ch in s.resources {
+    let d = ch.definition
+    let _ = if d.uri.has_prefix(pfx) && d.uri[pfx.length():] =~ re"^[^/]+$" {
+      out.push(d)
     }
   }
-  children.sort_by(fn(a, b) { a.uri.compare(b.uri) })
-  children
+  out.sort_by((a, b) => a.uri.compare(b.uri))
+  out
 }
 
 ///|
 fn handle_resource_directory_read(
-  server : MCPServer,
-  id : @types.RequestId,
+  server : S,
+  id : RId,
   params : Json,
 ) -> String {
-  guard params is Object(fields) && fields.get("uri") is Some(String(uri)) else {
+  guard params is Object(f) && f.get("uri") is Some(String(uri)) else {
     return jsonrpc_error_str(id, -32602, "Missing or invalid 'uri' parameter")
   }
-  // Like resources/list, the in-memory registry returns a single page.
-  if fields.contains("cursor") {
+  let _ = if f.contains("cursor") {
     return jsonrpc_error_str(
       id, -32602, "Invalid resources/directory/read cursor",
     )
   }
-  let children = server.resource_registry.read_directory(uri) catch {
-    error => return jsonrpc_error_from(id, error)
+  let ch = server.resource_registry.read_directory(uri) catch {
+    e => return jsonrpc_error_from(id, e)
   }
-  jsonrpc_cacheable_success_str(
-    server,
-    id,
-    {
-      "resources": Json::array(children.map(@types.ResourceDefinition::to_json)),
-    },
-    60000,
-    "public",
-  )
+  pub_list(server, id, "resources", ch.map(ResourceDefinition::to_json))
 }

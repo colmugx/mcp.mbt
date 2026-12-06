@@ -1,168 +1,141 @@
 ///|
 priv struct ToolEntry {
-  definition : @types.ToolDefinition
+  definition : ToolDefinition
   input_validator : @validation.CompiledSchema
   output_validator : @validation.CompiledSchema?
-  handler : async (@runtime.RequestContext, Json) -> Result[
-    @tool.ToolCallOutcome,
-    @types.MCPError,
-  ]
+  handler : ToolH
 }
 
 ///|
 struct ToolRegistry {
   tools : Map[String, ToolEntry]
-  // Rebuilt only when a tool is registered or replaced.
-  mut sorted_definitions : Array[@types.ToolDefinition]
-  // Serialized definitions are immutable while the registry is unchanged.
-  // Only the private tools/list encoder consumes these JSON values.
+  mut sorted_definitions : Array[ToolDefinition]
   mut sorted_definition_jsons : Array[Json]
   mut sorted_definition_jsons_valid : Bool
   mut sorted_definitions_valid : Bool
+  mut cached_list_result : String
+  mut last_list_req : String
+  mut last_list_resp : String
 }
 
 ///|
 fn ToolRegistry::ToolRegistry() -> ToolRegistry {
   {
-    tools: Default::default(),
+    tools: Map([]),
     sorted_definitions: [],
     sorted_definition_jsons: [],
     sorted_definition_jsons_valid: true,
     sorted_definitions_valid: true,
+    cached_list_result: "",
+    last_list_req: "",
+    last_list_resp: "",
   }
 }
 
 ///|
 fn ToolRegistry::register(
-  self : ToolRegistry,
+  s : Self,
   name : String,
   description : String,
   input_schema : Json,
-  handler : async (@runtime.RequestContext, Json) -> Result[
-    @tool.ToolCallOutcome,
-    @types.MCPError,
-  ],
-) -> Unit raise @types.MCPError {
-  self.register_definition(
-    @types.ToolDefinition::new(name, input_schema, description~),
-    handler,
+  h : ToolH,
+) -> Unit raise Err {
+  s.register_definition(
+    ToolDefinition::new(name, input_schema, description~),
+    h,
   )
 }
 
 ///|
 fn ToolRegistry::register_definition(
-  self : ToolRegistry,
-  definition : @types.ToolDefinition,
-  handler : async (@runtime.RequestContext, Json) -> Result[
-    @tool.ToolCallOutcome,
-    @types.MCPError,
-  ],
-  schema_resources? : Map[String, Json],
+  s : Self,
+  definition : ToolDefinition,
+  handler : ToolH,
+  schema_resources? : MapJ,
   input_base_uri? : String,
   output_base_uri? : String,
-) -> Unit raise @types.MCPError {
-  let definition = @types.ToolDefinition::from_json(
+) -> Unit raise Err {
+  let def = ToolDefinition::from_json(
     @validation.owned_json(definition.to_json()),
   )
-  match @transport.validate_tool_header_schema(definition.input_schema) {
-    Invalid(reason) =>
-      raise @types.InvalidParams("Invalid tool header schema: " + reason)
-    Valid(_) => ()
+  let _ = if @transport.validate_tool_header_schema(def.input_schema)
+    is Invalid(r) {
+    raise @types.InvalidParams("Invalid tool header schema: " + r)
   }
   let input_validator = @validation.CompiledSchema::compile(
-    definition.input_schema,
+    def.input_schema,
     "inputSchema",
     resources?=schema_resources,
     base_uri?=input_base_uri,
   )
-  let output_validator = definition.output_schema.map(schema => {
+  let output_validator = def.output_schema.map(sc => {
     @validation.CompiledSchema::compile(
-      schema,
+      sc,
       "outputSchema",
       resources?=schema_resources,
       base_uri?=output_base_uri,
     )
   })
-  self.tools.set(definition.name, {
-    definition,
+  s.tools[def.name] = {
+    definition: def,
     input_validator,
     output_validator,
     handler,
-  })
-  self.sorted_definitions_valid = false
-  self.sorted_definition_jsons_valid = false
-}
-
-///|
-fn ToolRegistry::refresh_sorted_definitions(self : ToolRegistry) -> Unit {
-  if !self.sorted_definitions_valid {
-    let entries : Array[ToolEntry] = Array::from_iter(self.tools.values())
-    entries.sort_by(fn(a, b) { a.definition.name.compare(b.definition.name) })
-    self.sorted_definitions = entries.map(fn(entry) { entry.definition })
-    self.sorted_definitions_valid = true
   }
+  s.sorted_definitions_valid = false
+  s.sorted_definition_jsons_valid = false
+  s.cached_list_result = ""
+  s.last_list_req = ""
+  s.last_list_resp = ""
 }
 
 ///|
-fn ToolRegistry::list_tools(
-  self : ToolRegistry,
-) -> Array[@types.ToolDefinition] {
-  self.refresh_sorted_definitions()
-  // Preserve the previous API contract: callers receive their own array.
-  self.sorted_definitions.map(fn(definition) { definition })
-}
-
-///|
-/// Internal-only, read-only wire view. Do not mutate returned Json objects:
-/// they are the registry's owned cached values.
-fn ToolRegistry::list_tool_jsons(self : ToolRegistry) -> Array[Json] {
-  if !self.sorted_definition_jsons_valid {
-    // Calling list_tools here keeps wire JSON consistent even if other
-    // internal call sites previously refreshed the sorted definitions.
-    let definitions = self.list_tools()
-    self.sorted_definition_jsons = definitions.map(
-      @types.ToolDefinition::to_json,
-    )
-    self.sorted_definition_jsons_valid = true
+fn ToolRegistry::list_tools(s : Self) -> Array[ToolDefinition] {
+  if !s.sorted_definitions_valid {
+    let es = Array::from_iter(s.tools.values())
+    es.sort_by((a, b) => a.definition.name.compare(b.definition.name))
+    s.sorted_definitions = es.map(e => e.definition)
+    s.sorted_definitions_valid = true
   }
-  self.sorted_definition_jsons.map(fn(definition) { definition })
+  s.sorted_definitions.copy()
+}
+
+///|
+fn ToolRegistry::list_tool_jsons(s : Self) -> Array[Json] {
+  if !s.sorted_definition_jsons_valid {
+    s.sorted_definition_jsons = s.list_tools().map(ToolDefinition::to_json)
+    s.sorted_definition_jsons_valid = true
+  }
+  s.sorted_definition_jsons.copy()
 }
 
 ///|
 async fn ToolRegistry::call_tool(
-  self : ToolRegistry,
+  s : Self,
   name : String,
-  context : @runtime.RequestContext,
+  ctx : Ctx,
   params : Json,
-) -> @tool.ToolCallOutcome {
-  match self.tools.get(name) {
-    Some(entry) => {
-      entry.input_validator.check_input(params)
-      context.cancellation_token.throw_if_cancelled()
-      let outcome = (entry.handler)(context, params)
-      context.cancellation_token.throw_if_cancelled()
-      let outcome = match outcome {
-        Ok(outcome) => outcome
-        Err(error) => raise error
-      }
-      match outcome {
-        @tool.Complete(result) => {
-          if result.is_error != Some(true) &&
-            entry.output_validator is Some(validator) {
-            let value = match result.structured_content {
-              Some(value) => value
-              None =>
-                raise @types.InternalError(
-                  "Tool declared outputSchema but successful result has no structuredContent",
-                )
-            }
-            validator.check_output(value)
-          }
-          outcome
-        }
-        _ => outcome
-      }
-    }
-    None => raise @types.InvalidParams("Tool not found: " + name)
+) -> ToolCallOutcome {
+  guard s.tools.get(name) is Some(e) else {
+    raise @types.InvalidParams("Tool not found: " + name)
   }
+  e.input_validator.check_input(params)
+  ctx.cancellation_token.throw_if_cancelled()
+  let res = (e.handler)(ctx, params)
+  ctx.cancellation_token.throw_if_cancelled()
+  let out = match res {
+    Ok(o) => o
+    Err(err) => raise err
+  }
+  if out is @tool.Complete(r) &&
+    r.is_error != Some(true) &&
+    e.output_validator is Some(v) {
+    guard r.structured_content is Some(val) else {
+      raise @types.InternalError(
+        "Tool declared outputSchema but successful result has no structuredContent",
+      )
+    }
+    v.check_output(val)
+  }
+  out
 }
