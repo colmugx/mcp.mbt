@@ -42,7 +42,6 @@ pub struct JsonSchema {
   default : @json.Json?
 }
 pub fn JsonSchema::to_json(Self) -> @json.Json
-pub fn JsonSchema::to_repr(Self) -> @debug.Repr
 
 pub(all) enum ParamKind {
   String

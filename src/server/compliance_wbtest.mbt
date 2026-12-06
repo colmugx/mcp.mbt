@@ -1,13 +1,4 @@
-///| MCP Protocol Compliance Tests
-
 ///|
-
-///| Tests that verify the SDK's JSON-RPC responses conform to the
-
-///| MCP 2026-07-28 specification.
-
-///|
-/// Helper: parse a JSON string and extract field as string
 fn json_field_str(json : Json, field : String) -> String {
   if json is Object(obj) {
     match obj.get(field) {
@@ -20,7 +11,6 @@ fn json_field_str(json : Json, field : String) -> String {
 }
 
 ///|
-/// Helper: check if a Json object has a field
 fn json_has(json : Json, field : String) -> Bool {
   if json is Object(obj) {
     obj.get(field) is Some(_)
@@ -30,7 +20,6 @@ fn json_has(json : Json, field : String) -> Bool {
 }
 
 ///|
-/// Helper: get a field as Json
 fn json_get(json : Json, field : String) -> Json {
   if json is Object(obj) {
     match obj.get(field) {
@@ -43,7 +32,6 @@ fn json_get(json : Json, field : String) -> Json {
 }
 
 ///|
-/// Helper: get array length from Json
 fn json_arr_len(json : Json) -> Int32 {
   if json is Array(arr) {
     arr.length()
@@ -53,16 +41,12 @@ fn json_arr_len(json : Json) -> Int32 {
 }
 
 ///|
-/// Helper: parse response and extract result object
 fn parse_result(response : String) -> Json {
   let json = @json.parse(response) catch { _ => panic() }
   json_get(json, "result")
 }
 
 ///|
-/// Helper: the `_meta` object every well-formed request must carry in its
-/// `params` (spec basic/index#_meta) — required protocolVersion plus
-/// clientCapabilities (an empty object = no optional capabilities).
 fn valid_request_meta(client_capabilities~ : Json = Json::object({})) -> Json {
   Json::object({
     "io.modelcontextprotocol/protocolVersion": Json::string(
@@ -72,12 +56,7 @@ fn valid_request_meta(client_capabilities~ : Json = Json::object({})) -> Json {
   })
 }
 
-///| =====================================================
-
-///| JSON-RPC Message Format
-
 ///|
-/// =====================================================
 test "compliance: response has jsonrpc 2.0" {
   let server = MCPServer::MCPServer("test", "1.0.0")
   let response = handle_tools_list(server, @types.RequestId::Int(1))
@@ -100,12 +79,7 @@ test "compliance: response id matches request id" {
   }
 }
 
-///| =====================================================
-
-///| server/discover
-
 ///|
-/// =====================================================
 test "compliance: discover returns supportedVersions and capabilities" {
   let server = MCPServer::MCPServer("test", "1.0.0")
   let result = parse_result(handle_discover(server, @types.RequestId::Int(1)))
@@ -139,7 +113,6 @@ test "compliance: cacheable results carry ttlMs and cacheScope" {
   let server = MCPServer::MCPServer("test", "1.0.0")
   let result = parse_result(handle_tools_list(server, @types.RequestId::Int(1)))
   assert_eq(json_field_str(result, "cacheScope"), "public")
-  // ttlMs is a number field; verify it equals 60000.
   if result is Object(obj) {
     match obj.get("ttlMs") {
       Some(Number(n, ..)) => assert_eq(n.to_int(), 60000)
@@ -150,12 +123,7 @@ test "compliance: cacheable results carry ttlMs and cacheScope" {
   }
 }
 
-///| =====================================================
-
-///| MRTR (resultType)
-
 ///|
-/// =====================================================
 test "compliance: result resultType is complete for normal responses" {
   let server = MCPServer::MCPServer("test", "1.0.0")
   let result = parse_result(handle_tools_list(server, @types.RequestId::Int(1)))
@@ -191,12 +159,7 @@ test "compliance: input_required result carries inputRequests and requestState" 
   }
 }
 
-///| =====================================================
-
-///| tools/list
-
 ///|
-/// =====================================================
 test "compliance: tools/list returns name, description and inputSchema" {
   let server = MCPServer::MCPServer("test", "1.0.0")
   server.register_tool(
@@ -220,12 +183,7 @@ test "compliance: tools/list returns name, description and inputSchema" {
   }
 }
 
-///| =====================================================
-
-///| resources/list
-
 ///|
-/// =====================================================
 test "compliance: resources/list returns uri, name, mimeType and description" {
   let server = MCPServer::MCPServer("test", "1.0.0")
   server.register_resource(
@@ -253,12 +211,7 @@ test "compliance: resources/list returns uri, name, mimeType and description" {
   }
 }
 
-///| =====================================================
-
-///| prompts/list
-
 ///|
-/// =====================================================
 test "compliance: prompts/list returns name, arguments and description" {
   let server = MCPServer::MCPServer("test", "1.0.0")
   let arg = @types.PromptArgument::new(
@@ -304,12 +257,7 @@ test "compliance: prompts/list returns name, arguments and description" {
   }
 }
 
-///| =====================================================
-
-///| Error Handling (via server.handle_request parsing)
-
 ///|
-/// =====================================================
 test "compliance: invalid JSON returns -32700 parse error" {
   let json = @json.parse(
     jsonrpc_error_str(@types.RequestId::Int(0), -32700, "Parse error"),
@@ -366,12 +314,7 @@ test "compliance: response _meta carries serverInfo" {
   assert_eq(json_field_str(info, "version"), "2.0.0")
 }
 
-///| =====================================================
-
-///| Notification Format
-
 ///|
-/// =====================================================
 test "compliance: list_changed notifications carry correct methods" {
   assert_eq(
     @types.tools_list_changed_notification().method_name,
@@ -394,7 +337,6 @@ test "compliance: notification serializes as valid JSON-RPC notification" {
   let json = @json.parse(json_str) catch { _ => panic() }
   assert_eq(json_field_str(json, "jsonrpc"), "2.0")
   assert_eq(json_field_str(json, "method"), "notifications/tools/list_changed")
-  // Notification should NOT have "id" field
   if json is Object(obj) {
     assert_true(obj.get("id") is None)
   } else {
@@ -402,12 +344,7 @@ test "compliance: notification serializes as valid JSON-RPC notification" {
   }
 }
 
-///| =====================================================
-
-///| JSON-RPC Validation
-
 ///|
-/// =====================================================
 test "compliance: validate_jsonrpc_message accepts valid request" {
   @transport.validate_jsonrpc_message(
     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}",
@@ -447,12 +384,7 @@ test "compliance: validate_jsonrpc_message rejects missing method/result/error" 
   }
 }
 
-///| =====================================================
-
-///| Error Code Compliance (JSON-RPC 2.0)
-
 ///|
-/// =====================================================
 test "compliance: error codes match JSON-RPC 2.0 spec" {
   assert_eq(@types.ParseError("x").to_error_code().as_int().unwrap(), -32700)
   assert_eq(
@@ -516,7 +448,6 @@ test "compliance: UnsupportedProtocolVersion serializes supported/requested in d
   assert_eq(json_field_str(err_obj, "message"), "unsupported version")
   let data = json_get(err_obj, "data")
   assert_eq(json_field_str(data, "requested"), "1999-01-01")
-  // `supported` is a 2-element array of version strings
   let supported = json_get(data, "supported")
   if supported is Array(arr) {
     assert_eq(arr.length(), 2)
@@ -558,7 +489,6 @@ async test "mrtr retry: valid requestState passes verification and reaches the t
       AesGcmStateCodec::with_key(Bytes::make(32, b'\x42')),
     )
     .with_clock(fn() { 1_700_000_000 })
-  // Retry inputs travel in the context, never in business arguments.
   server.register_tool(
     "resume_tool",
     "Resume tool",
@@ -596,7 +526,6 @@ async test "mrtr retry: valid requestState passes verification and reaches the t
       }
     },
   )
-  // Seal a blob bound to the original arguments.
   let arguments = Json::object({ "x": Json::number(1.0) })
   let codec = AesGcmStateCodec::with_key(Bytes::make(32, b'\x42'))
   let blob = codec.seal(
@@ -619,7 +548,6 @@ async test "mrtr retry: valid requestState passes verification and reaches the t
     },
     now=1_700_000_000,
   )
-  // Retry request: original params + inputResponses + echoed requestState.
   let retry_params = Json::object({
     "name": Json::string("resume_tool"),
     "arguments": arguments,
@@ -679,7 +607,6 @@ test "compliance: notifications/cancelled shape carries requestId and reason" {
   let json = @json.parse(n.to_jsonrpc_string()) catch { _ => panic() }
   if json is Object(obj) {
     assert_eq(obj.get("method"), Some(Json::string("notifications/cancelled")))
-    // Notifications carry no id; the receiver must not respond.
     assert_true(obj.get("id") is None)
     let params = match obj.get("params") {
       Some(Object(p)) => p
@@ -781,7 +708,6 @@ async test "compliance: missing required _meta fields return -32602" {
     "method": Json::string("tools/list"),
     "params": Json::object({}),
   }).stringify()
-  // Without `_meta` at all the parser misses protocolVersion first.
   for
     (request, expected_message) in [
       (
@@ -989,7 +915,6 @@ async test "mrtr: resources/read input_required → retry → complete" {
   let first_result = parse_result(first)
   assert_eq(json_field_str(first_result, "resultType"), "input_required")
   let blob = json_field_str(first_result, "requestState")
-  // Retry with fulfilled input.
   let retry_params = Json::object({
     "uri": Json::string("memo://1"),
     "inputResponses": Json::object({
@@ -1375,8 +1300,6 @@ async test "compliance: tools/call embedded resource nests contents under resour
   let content = json_get(result, "content")
   if content is Array(arr) {
     assert_eq(arr.length(), 2)
-    // Text variant: {type:"resource", resource:{uri, text, mimeType?}} —
-    // uri/text/mimeType live nested, not flattened onto the item.
     let text_item = arr[0]
     assert_eq(json_field_str(text_item, "type"), "resource")
     assert_false(json_has(text_item, "uri"))
@@ -1385,7 +1308,6 @@ async test "compliance: tools/call embedded resource nests contents under resour
     assert_eq(json_field_str(text_res, "uri"), "memo://1")
     assert_eq(json_field_str(text_res, "text"), "memo body")
     assert_eq(json_field_str(text_res, "mimeType"), "text/plain")
-    // Blob variant: {type:"resource", resource:{uri, blob, mimeType}}.
     let blob_item = arr[1]
     assert_false(json_has(blob_item, "blob"))
     let blob_res = json_get(blob_item, "resource")
@@ -1439,16 +1361,13 @@ async test "compliance: prompts/get serializes non-text content without data los
   let messages = json_get(result, "messages")
   if messages is Array(arr) {
     assert_eq(arr.length(), 3)
-    // Image content survives (was previously dropped to JSON null).
     let img = json_get(arr[0], "content")
     assert_eq(json_field_str(img, "type"), "image")
     assert_eq(json_field_str(img, "data"), "aGk=")
     assert_eq(json_field_str(img, "mimeType"), "image/png")
-    // Resource link survives.
     let link = json_get(arr[1], "content")
     assert_eq(json_field_str(link, "type"), "resource_link")
     assert_eq(json_field_str(link, "uri"), "memo://1")
-    // Embedded resource uses the nested wire shape.
     let emb = json_get(arr[2], "content")
     assert_eq(json_field_str(emb, "type"), "resource")
     assert_false(json_has(emb, "text"))

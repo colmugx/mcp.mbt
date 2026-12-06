@@ -33,7 +33,6 @@ test "client request metadata cache matches uncached builder and wire" {
       fail("missing progressToken in tool request")
     }
   }
-  // Adding progressToken to a request must not pollute subsequent requests.
   assert_eq(client.request_meta().stringify(), before)
   assert_eq(client.request_meta(), reference)
 }

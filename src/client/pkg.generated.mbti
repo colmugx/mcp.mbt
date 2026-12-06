@@ -27,9 +27,6 @@ pub(all) struct ListPromptsResult {
   next_cursor : String?
   metadata : @types.ResultMetadata
 }
-pub fn ListPromptsResult::equal(Self, Self) -> Bool
-pub fn ListPromptsResult::not_equal(Self, Self) -> Bool
-pub fn ListPromptsResult::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ListResourceTemplatesResult {
@@ -37,9 +34,6 @@ pub(all) struct ListResourceTemplatesResult {
   next_cursor : String?
   metadata : @types.ResultMetadata
 }
-pub fn ListResourceTemplatesResult::equal(Self, Self) -> Bool
-pub fn ListResourceTemplatesResult::not_equal(Self, Self) -> Bool
-pub fn ListResourceTemplatesResult::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ListResourcesResult {
@@ -47,9 +41,6 @@ pub(all) struct ListResourcesResult {
   next_cursor : String?
   metadata : @types.ResultMetadata
 }
-pub fn ListResourcesResult::equal(Self, Self) -> Bool
-pub fn ListResourcesResult::not_equal(Self, Self) -> Bool
-pub fn ListResourcesResult::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ListToolsResult {
@@ -57,9 +48,6 @@ pub(all) struct ListToolsResult {
   next_cursor : String?
   metadata : @types.ResultMetadata
 }
-pub fn ListToolsResult::equal(Self, Self) -> Bool
-pub fn ListToolsResult::not_equal(Self, Self) -> Bool
-pub fn ListToolsResult::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ListenFilter {
@@ -69,9 +57,6 @@ pub(all) struct ListenFilter {
   resource_subscriptions : Array[String]
 }
 pub fn ListenFilter::default() -> Self
-pub fn ListenFilter::equal(Self, Self) -> Bool
-pub fn ListenFilter::not_equal(Self, Self) -> Bool
-pub fn ListenFilter::to_repr(Self) -> @debug.Repr
 
 pub struct MCPClient {
   client_name : String
@@ -157,17 +142,12 @@ pub(all) enum ProtocolEra {
   Legacy
   Modern
 }
-pub fn ProtocolEra::equal(Self, Self) -> Bool
-pub fn ProtocolEra::not_equal(Self, Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ReadResourceResult {
   contents : Array[@types.ResourceContents]
   metadata : @types.ResultMetadata
 }
-pub fn ReadResourceResult::equal(Self, Self) -> Bool
-pub fn ReadResourceResult::not_equal(Self, Self) -> Bool
-pub fn ReadResourceResult::to_repr(Self) -> @debug.Repr
 
 type RequestIdCounter
 
@@ -181,9 +161,6 @@ pub(all) struct ResourceTemplate {
   icons : Array[@types.Icon]?
   metadata : @types.ContentMetadata
 }
-pub fn ResourceTemplate::equal(Self, Self) -> Bool
-pub fn ResourceTemplate::not_equal(Self, Self) -> Bool
-pub fn ResourceTemplate::to_repr(Self) -> @debug.Repr
 
 pub struct RoutedResponse {
   raw : String

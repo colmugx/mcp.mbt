@@ -1,6 +1,3 @@
-///| Tests for era probing: modern-error recognition, verdict classification,
-/// and legacy `_meta` rewriting.
-
 ///|
 test "parse_jsonrpc_error parses -32022 with supported/requested" {
   let body = "{\"error\":{\"code\":-32022,\"message\":\"unsupported\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"2025-11-25\"}}}"
@@ -84,9 +81,6 @@ test "classify_probe_error: unrecognized failures fall back to legacy" {
 
 ///|
 test "classify_probe_error: HTTP 4xx probe rejections fall back to legacy" {
-  // A legacy (2025-11-25 streamable HTTP) server answers a non-initialize
-  // first message with 422 and a plain-text body; the probe must read that
-  // as "legacy-era server", not a fatal failure.
   match
     classify_probe_error(
       @types.TransportError(
@@ -103,14 +97,12 @@ test "classify_probe_error: HTTP 4xx probe rejections fall back to legacy" {
     FallbackLegacy => ()
     _ => fail("expected FallbackLegacy for 404 probe rejection")
   }
-  // A 4xx body that carries a modern JSON-RPC error still surfaces it.
   let body = "{\"error\":{\"code\":-32021,\"message\":\"need caps\",\"data\":{\"requiredCapabilities\":{\"roots\":{}}}}}"
   match
     classify_probe_error(@types.TransportError(@types.HttpError(422, body))) {
     ModernError(@types.MissingRequiredClientCapability(_, ..)) => ()
     _ => fail("expected ModernError for 422 carrying a modern error")
   }
-  // 5xx is a broken server, not an era signal.
   match
     classify_probe_error(@types.TransportError(@types.HttpError(500, "boom"))) {
     Fatal(_) => ()

@@ -1,8 +1,3 @@
-// MCPClient pure-logic tests. The dummy transport is an HttpClient one that
-// is only constructed, never sent on (safe on js too — see
-// response_pump_wbtest.mbt); wasm-gc has no HttpClientTransport and is gated
-// out by moon.pkg targets.
-
 ///|
 fn logic_client(name~ : String = "t", version~ : String = "1") -> MCPClient {
   let transport = @transport.AnyTransport::HttpClient(
@@ -21,16 +16,12 @@ test "MCPClient creates client with info" {
 ///|
 test "MCPClient next_id increments" {
   let client = logic_client()
-  let id1 = client.next_request_id()
-  let id2 = client.next_request_id()
+  let (id1, id2) = (client.next_request_id(), client.next_request_id())
   @debug.assert_eq(id1, 1)
   @debug.assert_eq(id2, 2)
 }
 
 ///|
-/// `check_input_required` detects an input_required result and extracts the
-/// requestState + inputRequests; complete results yield None; an
-/// unrecognized non-empty resultType raises InvalidParams.
 fn mrtr_complete_response() -> String {
   "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\"}}"
 }

@@ -14,7 +14,6 @@ import {
 pub(all) suberror RequestCancelled {
   RequestCancelled
 }
-pub fn RequestCancelled::to_repr(Self) -> @debug.Repr
 
 // Types and methods
 pub struct CancellationRegistration {
@@ -40,10 +39,7 @@ pub(all) struct Principal {
   scopes : Array[String]
   attributes : Map[String, @json.Json]
 }
-pub fn Principal::equal(Self, Self) -> Bool
 pub fn Principal::new(String, scopes? : Array[String], attributes? : Map[String, @json.Json]) -> Self
-pub fn Principal::not_equal(Self, Self) -> Bool
-pub fn Principal::to_repr(Self) -> @debug.Repr
 
 pub struct ProgressReporter {
   send : async (Double, Double?, String?) -> Unit

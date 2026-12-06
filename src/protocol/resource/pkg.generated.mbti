@@ -18,9 +18,6 @@ pub(all) enum ResourceReadOutcome {
   Complete(@types.ResourceReadResult)
   InputRequired(input_requests~ : Map[String, @types.InputRequestEntry], state~ : @json.Json)
 }
-pub fn ResourceReadOutcome::equal(Self, Self) -> Bool
-pub fn ResourceReadOutcome::not_equal(Self, Self) -> Bool
-pub fn ResourceReadOutcome::to_repr(Self) -> @debug.Repr
 
 // Type aliases
 pub using @types {type ResourceContents}

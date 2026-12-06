@@ -1,25 +1,9 @@
-///| send_request cancellation tests — native only (real child process +
-/// @async runtime). Regression: task cancellation injected while a request
-/// waited for its response used to be swallowed into
-/// InternalError("Receive failed"); it now re-raises after a best-effort
-/// `notifications/cancelled` reaches the server. The `sh -c 'read x; cat'`
-/// child consumes the request line (so the client waits in receive) and then
-/// echoes the abort notification back on stdout, making it observable through
-/// the still-usable transport.
-
 ///|
-/// Settled inside the spawned task: a cancelled task that dies with a
-/// non-cancellation error would fail the task group, so the raise is caught
-/// where it happens (same probe pattern as the ext-mcp e2e suite).
 priv struct SendRequestProbe {
   mut raised : Bool
 }
 
 ///|
-/// Poll `cond` until true, failing after `timeout_ms` — a deterministic
-/// replacement for fixed sleeps that waited for a request task to reach
-/// its suspension point (registration in request_cancellations/response_map
-/// happens before the wait, see send_request/send_request_inner).
 async fn wait_until(timeout_ms : Int32, cond : () -> Bool) -> Unit {
   let deadline = @async.now() + timeout_ms.to_int64()
   while !cond() {
@@ -31,9 +15,6 @@ async fn wait_until(timeout_ms : Int32, cond : () -> Bool) -> Unit {
 }
 
 ///|
-/// Consume one POST body under either request framing: the HTTP client
-/// declares `Content-Length`, but older core/async builds ignored it and
-/// streamed with chunked encoding instead.
 async fn era_consume_request_body(conn : @socket.Tcp, head : String) -> Unit {
   if head.to_lower().contains("transfer-encoding: chunked") {
     ignore(era_read_chunked_body(conn))
@@ -65,17 +46,12 @@ async test "e2e/stdio: cancelled send_request re-raises and delivers notificatio
         _ => probe.raised = true
       }
     })
-    // Wait until the request is registered and parked in receive
-    // (response_map registration precedes the wait), so the cancellation
-    // lands deterministically in flight.
     wait_until(3000, () => {
       client.response_map.contains(@types.RequestId::Int(7).key())
     })
     task.cancel()
     let _ = task.wait()
     assert_true(probe.raised)
-    // The shielded abort notification must have reached the child; `cat`
-    // echoes it back and the transport stays usable.
     let echoed = @async.with_timeout(3000, async fn() { transport.receive() }) catch {
       e => fail("no echoed notification arrived: \{e}")
     }
@@ -91,7 +67,6 @@ async test "e2e/stdio: cancelled send_request re-raises and delivers notificatio
         assert_eq(fields["method"], "notifications/cancelled")
         match fields.get("params") {
           Some(Object(params)) =>
-            // Numeric request ids must stay numeric to match the server's in-flight task.
             assert_eq(params.get("requestId"), Some(Json::number(7)))
           _ => fail("cancelled notification has no params object")
         }
