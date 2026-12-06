@@ -1,38 +1,42 @@
 ///|
+type TRes = @tool.ToolResult
+
+///|
+type RCtx = @runtime.RequestContext
+
+///|
 pub trait ToToolResult {
-  fn to_tool_result(Self) -> @tool.ToolResult
+  fn to_tool_result(Self) -> TRes
 }
 
 ///|
-pub impl ToToolResult for String with fn to_tool_result(self : String) -> @tool.ToolResult {
-  @tool.ToolResult::text(self)
+pub impl ToToolResult for String with fn to_tool_result(s) {
+  TRes::text(s)
 }
 
 ///|
-pub impl ToToolResult for Int32 with fn to_tool_result(self : Int32) -> @tool.ToolResult {
-  @tool.ToolResult::text(self.to_string())
+pub impl ToToolResult for Int32 with fn to_tool_result(s) {
+  TRes::text(s.to_string())
 }
 
 ///|
-pub impl ToToolResult for Bool with fn to_tool_result(self : Bool) -> @tool.ToolResult {
-  @tool.ToolResult::text(self.to_string())
+pub impl ToToolResult for Bool with fn to_tool_result(s) {
+  TRes::text(s.to_string())
 }
 
 ///|
-pub impl ToToolResult for Double with fn to_tool_result(self : Double) -> @tool.ToolResult {
-  @tool.ToolResult::text(self.to_string())
+pub impl ToToolResult for Double with fn to_tool_result(s) {
+  TRes::text(s.to_string())
 }
 
 ///|
-pub impl ToToolResult for @tool.ToolResult with fn to_tool_result(
-  self : @tool.ToolResult,
-) -> @tool.ToolResult {
-  self
+pub impl ToToolResult for TRes with fn to_tool_result(s) {
+  s
 }
 
 ///|
-pub impl ToToolResult for Unit with fn to_tool_result(_self : Unit) -> @tool.ToolResult {
-  @tool.ToolResult::text("ok")
+pub impl ToToolResult for Unit with fn to_tool_result(_) {
+  TRes::text("ok")
 }
 
 ///|
@@ -40,78 +44,61 @@ pub(all) struct ToolWrapper {
   name_impl : () -> String
   description_impl : () -> String
   params_impl : () -> Array[@tool.ParamDef]
-  execute_impl : (@runtime.RequestContext, Json) -> @tool.ToolResult
+  execute_impl : (RCtx, Json) -> TRes
 }
 
 ///|
-pub impl @tool.Tool for ToolWrapper with fn name(self) -> String {
-  (self.name_impl)()
+pub impl @tool.Tool for ToolWrapper with fn name(s) {
+  (s.name_impl)()
 }
 
 ///|
-pub impl @tool.Tool for ToolWrapper with fn description(self) -> String {
-  (self.description_impl)()
+pub impl @tool.Tool for ToolWrapper with fn description(s) {
+  (s.description_impl)()
 }
 
 ///|
-pub impl @tool.Tool for ToolWrapper with fn params(self) -> Array[
-  @tool.ParamDef,
-] {
-  (self.params_impl)()
+pub impl @tool.Tool for ToolWrapper with fn params(s) {
+  (s.params_impl)()
 }
 
 ///|
-pub impl @tool.Tool for ToolWrapper with fn execute(self, context, json) -> @tool.ToolCallOutcome {
-  // ToolWrapper wraps a simple complete-or-error handler; it never triggers
-  // MRTR input_required on its own.
-  @tool.ToolCallOutcome::Complete((self.execute_impl)(context, json))
+pub impl @tool.Tool for ToolWrapper with fn execute(s, c, j) {
+  @tool.ToolCallOutcome::Complete((s.execute_impl)(c, j))
 }
 
 ///|
 pub fn[Args : Params, Ret : ToToolResult] tool_fn(
-  handler : (@runtime.RequestContext, Args) -> Ret,
+  handler : (RCtx, Args) -> Ret,
   name~ : String,
   description~ : String,
 ) -> ToolWrapper {
-  let arg_schema = Args::schema()
+  let s = Args::schema()
+  let params_impl = () => {
+    let out : Array[@tool.ParamDef] = []
+    if s.properties is Some(ps) {
+      let req = s.required.unwrap_or([])
+      for k, p in ps {
+        out.push({
+          name: k,
+          description: p.description,
+          type_: p.type_name,
+          required: req.contains(k),
+        })
+      }
+    }
+    out
+  }
+  let execute_impl = (c, j) => {
+    handler(c, Args::from_json(j)).to_tool_result() catch {
+      ToolError(m) => TRes::error("Parameter error: " + m)
+    }
+  }
   {
-    name_impl: fn() -> String { name },
-    description_impl: fn() -> String { description },
-    params_impl: fn() -> Array[@tool.ParamDef] {
-      let mut params : Array[@tool.ParamDef] = []
-      match arg_schema.properties {
-        Some(props) => {
-          let required = match arg_schema.required {
-            Some(r) => r
-            None => []
-          }
-          for name, prop_schema in props {
-            let type_str = prop_schema.type_name
-            let is_required = required.contains(name)
-            params = params +
-              [
-                {
-                  name,
-                  description: prop_schema.description,
-                  type_: type_str,
-                  required: is_required,
-                },
-              ]
-          }
-        }
-        None => ()
-      }
-      params
-    },
-    execute_impl: fn(context, json) -> @tool.ToolResult {
-      try {
-        let args = Args::from_json(json)
-        let result = handler(context, args)
-        result.to_tool_result()
-      } catch {
-        ToolError(msg) => @tool.ToolResult::error("Parameter error: " + msg)
-      }
-    },
+    name_impl: () => name,
+    description_impl: () => description,
+    params_impl,
+    execute_impl,
   }
 }
 
@@ -119,12 +106,12 @@ pub fn[Args : Params, Ret : ToToolResult] tool_fn(
 pub fn simple_tool(
   name : String,
   description : String,
-  handler : (@runtime.RequestContext, Json) -> @tool.ToolResult,
+  handler : (RCtx, Json) -> TRes,
 ) -> ToolWrapper {
   {
-    name_impl: fn() -> String { name },
-    description_impl: fn() -> String { description },
-    params_impl: fn() -> Array[@tool.ParamDef] { [] },
+    name_impl: () => name,
+    description_impl: () => description,
+    params_impl: () => [],
     execute_impl: handler,
   }
 }

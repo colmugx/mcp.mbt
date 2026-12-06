@@ -1,4 +1,7 @@
 ///|
+type HT = HttpTransport
+
+///|
 pub struct HttpTransport {
   port : Int32
   endpoint_path : String
@@ -10,11 +13,11 @@ pub struct HttpTransport {
 }
 
 ///|
-pub fn HttpTransport::HttpTransport(
+pub fn HT::HttpTransport(
   port~ : Int32 = 4240,
   endpoint_path~ : String = "/mcp",
   keepalive_interval_ms~ : Int32 = 15000,
-) -> HttpTransport {
+) -> HT {
   guard keepalive_interval_ms > 0 else {
     abort("SSE keepalive interval must be positive")
   }
@@ -23,204 +26,125 @@ pub fn HttpTransport::HttpTransport(
     endpoint_path,
     auth: None,
     keepalive_interval_ms,
-    tool_schema_resolver: Ref(fn(_) { None }),
+    tool_schema_resolver: Ref((_ : String) => (None : Json?)),
     pending_requests: @async.Queue(kind=Unbounded),
-    pending_reply_queues: {},
+    pending_reply_queues: Map([]),
   }
 }
 
 ///|
-/// Attach a live tool-schema lookup before serving calls; MCPServer installs its registry.
-pub fn HttpTransport::set_tool_schema_resolver(
-  self : HttpTransport,
-  resolver : (String) -> Json?,
-) -> Unit {
-  self.tool_schema_resolver.val = resolver
+pub fn HT::set_tool_schema_resolver(s : Self, r : (String) -> Json?) -> Unit {
+  s.tool_schema_resolver.val = r
 }
 
 ///|
-fn id_key_from_json(value : Json) -> String? {
-  Some(@types.RequestId::from_json(value).key()) catch {
+fn id_key_from_message(message : String) -> String? {
+  let j = @validation.parse_json(message) catch { _ => return None }
+  guard j is { "id": id, .. } else { return None }
+  Some(@types.RequestId::from_json(id).key()) catch {
     _ => None
   }
 }
 
 ///|
-fn id_key_from_message(message : String) -> String? {
-  let json = @validation.parse_json(message) catch { _ => return None }
-  if json is Object(obj) {
-    match obj.get("id") {
-      Some(id) => id_key_from_json(id)
-      None => None
-    }
-  } else {
-    None
-  }
+pub fn HT::with_auth(s : Self, auth : AuthConfig) -> HT {
+  { ..s, auth: Some(auth), }
 }
 
 ///|
-pub fn HttpTransport::with_auth(
-  self : HttpTransport,
-  auth : AuthConfig,
-) -> HttpTransport {
-  { ..self, auth: Some(auth), }
-}
-
-///|
-/// `@stdio.stderr` wraps one IO handle: two overlapping writes abort the
-/// runtime (`guard! handle.write is Idle` in the async event loop), so
-/// concurrent HttpTransport instances (or concurrent request handlers)
-/// serialize their diagnostic logging through this try-lock. A busy lock
-/// drops the line — logging here is best-effort, every write is already
-/// `catch`-guarded.
-let stderr_log_busy : Ref[Bool] = Ref(false)
-
-///|
-/// Best-effort, concurrency-safe stderr log line.
-async fn log_stderr(line : String) -> Unit noraise {
-  if stderr_log_busy.val {
-    return
-  }
-  stderr_log_busy.val = true
-  let _ = @stdio.stderr.text.write(line) catch { _ => () }
-  stderr_log_busy.val = false
-}
-
-///|
-pub async fn HttpTransport::start(
-  self : HttpTransport,
-) -> Unit raise @types.TransportError {
-  let addr = "127.0.0.1:" + self.port.to_string()
-  log_stderr("[HttpTransport] Binding to " + addr + self.endpoint_path + "\n")
-  let server = @http.Server(@socket.Addr::parse(addr), reuse_addr=true) catch {
+pub async fn HT::start(s : Self) -> Unit raise TErr {
+  let addr = "127.0.0.1:" + s.port.to_string()
+  let srv = @http.Server(@socket.Addr::parse(addr), reuse_addr=true) catch {
     e => raise @types.WriteError("Failed to create server: " + e.to_string())
   }
-  log_stderr("[HttpTransport] Streamable HTTP server ready\n")
-  server.run_forever(async fn(req, conn) {
-    // Protected Resource Metadata endpoint (RFC 9728)
-    if req.path == "/.well-known/oauth-protected-resource" {
-      match self.auth {
-        Some(auth) => {
-          let resource = "http://127.0.0.1:" +
-            self.port.to_string() +
-            self.endpoint_path
-          let servers_json = auth.authorization_servers
-            .map(fn(s) { "\"" + s + "\"" })
-            .join(", ")
-          let metadata = "{\"resource\":\"" +
-            resource +
-            "\",\"authorization_servers\":[" +
-            servers_json +
-            "]}"
-          conn.send_response(200, "OK", extra_headers={
-            "Content-Type": "application/json",
-            "Cache-Control": "max-age=3600",
-          })
-          conn.text.write_string(metadata)
-          conn.end_response()
-          return
-        }
-        None => {
-          conn.send_response(404, "Not Found")
-          conn.end_response()
-          return
-        }
-      }
-    }
-    if req.path != self.endpoint_path {
-      conn.send_response(404, "Not Found")
+  srv.run_forever(async fn(req, conn) {
+    let send_resp = async fn(
+      code : Int32,
+      rsn : String,
+      body : String,
+      extra_headers : Map[@http.CaseInsensitiveString, String],
+    ) {
+      conn.send_response(code, rsn, extra_headers~)
+      let _ = if body != "" { conn.text.write_string(body) }
       conn.end_response()
+    }
+    if req.path == "/.well-known/oauth-protected-resource" {
+      match s.auth {
+        Some(a) => {
+          let res = "http://127.0.0.1:" + s.port.to_string() + s.endpoint_path
+          let srvs = a.authorization_servers
+            .map(x => "\"" + x + "\"")
+            .join(", ")
+          send_resp(
+            200,
+            "OK",
+            "{\"resource\":\"" +
+            res +
+            "\",\"authorization_servers\":[" +
+            srvs +
+            "]}",
+            {
+              "Content-Type": "application/json",
+              "Cache-Control": "max-age=3600",
+            },
+          )
+        }
+        None => send_resp(404, "Not Found", "", {})
+      }
       return
     }
-    // Origin validation for DNS rebinding prevention (spec
-    // basic/transports/streamable-http#security-endpoint): every request to
-    // the MCP endpoint is checked, with or without configured auth. An
-    // explicit allowlist wins; otherwise only loopback origins pass by
-    // default. Requests without an Origin header are non-browser clients
-    // and are allowed.
-    let allowed_origins = match self.auth {
-      Some(auth) => auth.allowed_origins
-      None => None
+    if req.path != s.endpoint_path {
+      return send_resp(404, "Not Found", "", {})
     }
-    match req.headers.get("origin") {
-      Some(origin) =>
-        if !origin_allowed(origin, allowed_origins) {
-          conn.send_response(403, "Forbidden", extra_headers={
-            "Content-Type": "application/json",
-          })
-          conn.text.write_string("{\"error\":\"invalid_origin\"}")
-          conn.end_response()
-          return
-        }
-      None => ()
+    let allowed_origins = s.auth.bind(a => a.allowed_origins)
+    if req.headers.get("origin") is Some(orig) &&
+      !origin_allowed(orig, allowed_origins) {
+      return send_resp(403, "Forbidden", "{\"error\":\"invalid_origin\"}", {
+        "Content-Type": "application/json",
+      })
     }
-    // Auth validation (when configured)
-    let principal = match self.auth {
-      Some(auth) => {
-        // Token validation
-        let auth_header = match req.headers.get("authorization") {
-          Some(h) => h
-          None => ""
-        }
-        if !auth_header.has_prefix("Bearer ") {
-          let www_auth = "Bearer resource_metadata=\"" +
-            auth.resource_metadata_url +
-            "\""
-          let www_auth_full = match auth.required_scopes {
-            Some(scopes) => www_auth + ", scope=\"" + scopes + "\""
-            None => www_auth
+    let principal = match s.auth {
+      Some(a) => {
+        let ah = req.headers.get("authorization").unwrap_or("")
+        let base_www = "Bearer resource_metadata=\"" +
+          a.resource_metadata_url +
+          "\""
+        if !ah.has_prefix("Bearer ") {
+          let www = match a.required_scopes {
+            Some(sc) => base_www + ", scope=\"" + sc + "\""
+            None => base_www
           }
-          conn.send_response(401, "Unauthorized", extra_headers={
-            "WWW-Authenticate": www_auth_full,
-          })
-          conn.end_response()
-          return
+          return send_resp(401, "Unauthorized", "", { "WWW-Authenticate": www })
         }
-        let token = auth_header[7:].trim().to_owned()
-        let authenticated = (auth.authenticate)(token)
-        if authenticated is None {
-          let www_auth = "Bearer resource_metadata=\"" +
-            auth.resource_metadata_url +
-            "\", error=\"invalid_token\""
-          conn.send_response(401, "Unauthorized", extra_headers={
-            "WWW-Authenticate": www_auth,
+        let authed = (a.authenticate)(ah[7:].trim().to_owned())
+        if authed is None {
+          return send_resp(401, "Unauthorized", "", {
+            "WWW-Authenticate": base_www + ", error=\"invalid_token\"",
           })
-          conn.end_response()
-          return
         }
-        authenticated
+        authed
       }
       None => None
     }
-    log_stderr("[HttpTransport] Request to " + req.path + "\n")
     match req.meth {
       Post => {
-        let message = @utf8.decode(conn.read_all()) catch {
-          _ => {
-            conn.send_response(400, "Bad Request")
-            conn.end_response()
-            return
-          }
-        }
-        let parsed = @validation.parse_json(message) catch {
-          error => {
-            conn.send_response(400, "Bad Request", extra_headers={
-              "Content-Type": "application/json",
-            })
-            conn.text.write_string(jsonrpc_error_body(error, id=None))
-            conn.end_response()
-            return
-          }
-        }
-        guard parsed is Object(envelope) &&
-          envelope.get("jsonrpc") == Some(Json::string("2.0")) &&
-          envelope.get("method") is Some(String(_)) &&
-          !envelope.contains("result") &&
-          !envelope.contains("error") else {
-          conn.send_response(400, "Bad Request", extra_headers={
+        let send_400 = async fn(b : String) {
+          send_resp(400, "Bad Request", b, {
             "Content-Type": "application/json",
           })
-          conn.text.write_string(
+        }
+        let message = @utf8.decode(conn.read_all()) catch {
+          _ => return send_resp(400, "Bad Request", "", {})
+        }
+        let parsed = @validation.parse_json(message) catch {
+          e => return send_400(jsonrpc_error_body(e, id=None))
+        }
+        guard parsed is Object(env) &&
+          env.get("jsonrpc") == Some(Json::string("2.0")) &&
+          env.get("method") is Some(String(_)) &&
+          !env.contains("result") &&
+          !env.contains("error") else {
+          return send_400(
             jsonrpc_error_body(
               @types.InvalidRequest(
                 "HTTP POST body must be a single JSON-RPC request or notification",
@@ -228,128 +152,96 @@ pub async fn HttpTransport::start(
               id=request_id_from_json(parsed),
             ),
           )
-          conn.end_response()
-          return
         }
         let is_notif = is_notification(parsed)
-        self.validate_request_headers(req, parsed, is_notif~) catch {
-          error => {
-            conn.send_response(400, "Bad Request", extra_headers={
-              "Content-Type": "application/json",
-            })
-            conn.text.write_string(
-              jsonrpc_error_body(error, id=request_id_from_json(parsed)),
+        s.validate_request_headers(req, parsed, is_notif~) catch {
+          e =>
+            return send_400(
+              jsonrpc_error_body(e, id=request_id_from_json(parsed)),
             )
-            conn.end_response()
-            return
-          }
         }
-        let reply_queue = @async.Queue(kind=Blocking(1))
+        let reply = @async.Queue(kind=Blocking(1))
         let cancellation_token = @runtime.CancellationToken::new()
-        let completed = Ref(false)
+        let done = Ref(false)
         defer {
-          if !completed.val {
-            cancellation_token.cancel()
-          }
-          reply_queue.close(clear=true)
+          let _ = if !done.val { cancellation_token.cancel() }
+          reply.close(clear=true)
         }
         try {
-          self.pending_requests.put({
-            envelope: {
-              message,
-              reply: reply_queue,
-              principal,
-              cancellation_token,
-            },
+          s.pending_requests.put({
+            envelope: { message, reply, principal, cancellation_token, },
             parsed,
           })
           if is_notif {
-            // JSON-RPC notification: accept and close immediately. The server
-            // handler consumes the queued notification; no reply is expected.
-            conn.send_response(202, "Accepted", extra_headers={
+            send_resp(202, "Accepted", "", {
               "MCP-Protocol-Version": @types.ProtocolVersion,
             })
-            conn.end_response()
           } else {
-            // JSON-RPC request: per-request response, either single JSON or
-            // an SSE stream scoped to this request.
-            let first = reply_queue.get()
-            let decoded = @validation.parse_json(first) catch {
-              _ => Json::null()
+            let first = reply.get()
+            let json_hdrs : Map[@http.CaseInsensitiveString, String] = {
+              "Content-Type": "application/json",
+              "MCP-Protocol-Version": @types.ProtocolVersion,
             }
-            match classify_jsonrpc_value(decoded) {
-              Notification => {
-                // First message is a notification (e.g., subscriptions/listen
-                // ack or progress). Switch to SSE mode and stream until the
-                // final response arrives.
-                conn.send_response(200, "OK", extra_headers={
-                  "Content-Type": "text/event-stream",
-                  "X-Accel-Buffering": "no",
-                  "Cache-Control": "no-cache",
-                  "MCP-Protocol-Version": @types.ProtocolVersion,
-                })
-                // ServerConnection writes are buffered; without an explicit
-                // flush nothing reaches the wire until end_response, which
-                // for a long-lived subscriptions/listen stream never comes.
-                conn.flush_partial_data()
-                conn.text.write_string(sse_event_line(first))
-                conn.flush_partial_data()
-                @async.with_task_group(group => {
-                  // Keepalive travels through the same queue: exactly one task owns socket writes.
-                  // This detects disconnects without consuming pipelined HTTP request bytes.
-                  group.spawn_bg(
-                    () => {
-                      while true {
-                        @async.sleep(self.keepalive_interval_ms)
-                        reply_queue.put(": keepalive\n\n")
-                      }
-                    },
-                    no_wait=true,
-                  )
-                  while true {
-                    let msg = reply_queue.get()
-                    let is_keepalive = msg == ": keepalive\n\n"
-                    conn.text.write_string(
-                      if is_keepalive {
-                        msg
-                      } else {
-                        sse_event_line(msg)
-                      },
-                    )
-                    conn.flush_partial_data()
-                    if !is_keepalive &&
-                      classify_jsonrpc_message(msg) is FinalResponse {
-                      break
-                    }
-                  }
-                })
-                conn.end_response()
+            if first.has_prefix("{\"jsonrpc\":\"2.0\",\"id\":") &&
+              !first.contains("\"error\":") {
+              send_resp(200, "OK", first, json_hdrs)
+            } else {
+              let dec = @validation.parse_json(first) catch {
+                _ => Json::null()
               }
-              _ => {
-                // Single JSON response. MethodNotFound (-32601) maps to HTTP 404.
-                let (status, reason) = http_response_status(decoded)
-                conn.send_response(status, reason, extra_headers={
-                  "Content-Type": "application/json",
-                  "MCP-Protocol-Version": @types.ProtocolVersion,
-                })
-                conn.text.write_string(first)
-                conn.end_response()
+              match classify_jsonrpc_value(dec) {
+                Notification => {
+                  conn.send_response(200, "OK", extra_headers={
+                    "Content-Type": "text/event-stream",
+                    "X-Accel-Buffering": "no",
+                    "Cache-Control": "no-cache",
+                    "MCP-Protocol-Version": @types.ProtocolVersion,
+                  })
+                  conn.flush_partial_data()
+                  conn.text.write_string(sse_event_line(first))
+                  conn.flush_partial_data()
+                  @async.with_task_group(group => {
+                    group.spawn_bg(
+                      () => {
+                        while true {
+                          @async.sleep(s.keepalive_interval_ms)
+                          reply.put(": keepalive\n\n")
+                        }
+                      },
+                      no_wait=true,
+                    )
+                    while true {
+                      let msg = reply.get()
+                      let ka = msg == ": keepalive\n\n"
+                      conn.text.write_string(
+                        if ka {
+                          msg
+                        } else {
+                          sse_event_line(msg)
+                        },
+                      )
+                      conn.flush_partial_data()
+                      let _ = if !ka &&
+                        classify_jsonrpc_message(msg) is FinalResponse {
+                        break
+                      }
+                    }
+                  })
+                  conn.end_response()
+                }
+                _ => {
+                  let (st, rsn) = http_response_status(dec)
+                  send_resp(st, rsn, first, json_hdrs)
+                }
               }
             }
           }
-          completed.val = true
+          done.val = true
         } catch {
-          _ =>
-            // A response may already be streaming. Never send a second status line after I/O failure.
-            conn.close()
+          _ => conn.close()
         }
       }
-      _ => {
-        // GET and DELETE (legacy session/SSE mechanisms) are gone;
-        // any non-POST method on the MCP endpoint is rejected.
-        conn.send_response(405, "Method Not Allowed")
-        conn.end_response()
-      }
+      _ => send_resp(405, "Method Not Allowed", "", {})
     }
   }) catch {
     e => raise @types.WriteError("Server stopped: " + e.to_string())
@@ -357,124 +249,94 @@ pub async fn HttpTransport::start(
 }
 
 ///|
-/// Validate Streamable HTTP request metadata against the decoded JSON-RPC body.
-///
-/// Checked per spec basic/transports/streamable-http#server-validation:
-/// - `MCP-Protocol-Version` present, equals the server's supported version,
-///   and matches body `_meta.protocolVersion` when present.
-/// - `Mcp-Method` present and matches body `method` for requests.
-/// - `Mcp-Name` present for tools/call|resources/read|prompts/get requests
-///   and matches body `params.name` (or `params.uri` for resources/read).
-/// - `Mcp-Name` and recognized `Mcp-Param-*` values decode safely and match
-///   their body values; annotated non-null parameters require headers.
-/// - Requests (notifications excluded) carry the required `params._meta`
-///   fields `io.modelcontextprotocol/protocolVersion` (string) and
-///   `io.modelcontextprotocol/clientCapabilities` (object) per basic/index
-///   #_meta.
-///
-/// Header/value failures return `HeaderMismatch` (-32020) except for an
-/// unsupported protocol version, which returns `UnsupportedProtocolVersion`
-/// (-32022). A missing or ill-typed required `_meta` field returns
-/// `InvalidParams` (-32602). The caller maps these errors to HTTP 400.
-fn HttpTransport::validate_request_headers(
-  self : HttpTransport,
+fn HT::validate_request_headers(
+  s : Self,
   req : @http.RequestHeader,
-  json : Json,
+  j : Json,
   is_notif~ : Bool,
-) -> Unit raise @types.MCPError {
-  let body_method = if json is Object(obj) {
-    match obj.get("method") {
-      Some(String(m)) => m
-      _ => ""
+) -> Unit raise Err {
+  let bm = if j is { "method": String(m), .. } { m } else { "" }
+  let meta_f = (k : String) => {
+    if j is { "params": { "_meta": Object(m), .. }, .. } {
+      m.get(k)
+    } else {
+      None
     }
-  } else {
-    ""
   }
-  // Protocol version: header is mandatory and must be the version this
-  // server implements. It must also match the body `_meta` value when both
-  // are present.
-  let body_pv = extract_meta_string(
-    json, "io.modelcontextprotocol/protocolVersion",
-  )
-  guard req.headers.get("mcp-protocol-version") is Some(version) else {
+  let body_s = (ch : String) => {
+    if j is { "params": Object(po), .. } && po.get(ch) is Some(String(v)) {
+      Some(v)
+    } else {
+      None
+    }
+  }
+  let bpv = if meta_f("io.modelcontextprotocol/protocolVersion")
+    is Some(String(v)) {
+    Some(v)
+  } else {
+    None
+  }
+  guard req.headers.get("mcp-protocol-version") is Some(ver) else {
     raise @types.HeaderMismatch("missing required MCP-Protocol-Version header")
   }
-  if version != @types.ProtocolVersion {
-    raise unsupported_protocol_version(version)
+  let _ = if ver != @types.ProtocolVersion {
+    raise unsupported_protocol_version(ver)
   }
-  if body_pv is Some(bpv) && version != bpv {
+  let _ = if bpv is Some(b) && ver != b {
     raise @types.HeaderMismatch(
-      "MCP-Protocol-Version header '\{version}' does not match body '\{bpv}'",
+      "MCP-Protocol-Version header '\{ver}' does not match body '\{b}'",
     )
   }
-  // Method header is required only for requests. Notification POSTs do not
-  // carry method-header requirements in this revision of the spec.
   if !is_notif {
-    guard req.headers.get("mcp-method") is Some(header_method) else {
+    guard req.headers.get("mcp-method") is Some(hm) else {
       raise @types.HeaderMismatch("missing required Mcp-Method header")
     }
-    if header_method != body_method {
+    let _ = if hm != bm {
       raise @types.HeaderMismatch(
-        "Mcp-Method header '\{header_method}' does not match body method '\{body_method}'",
+        "Mcp-Method header '\{hm}' does not match body method '\{bm}'",
       )
     }
-    let name_field = match body_method {
+    let nf = match bm {
       "tools/call" | "prompts/get" => Some("name")
       "resources/read" => Some("uri")
       _ => None
     }
-    if name_field is Some(field) {
-      guard req.headers.get("mcp-name") is Some(name) else {
+    if nf is Some(f) {
+      guard req.headers.get("mcp-name") is Some(n) else {
         raise @types.HeaderMismatch(
-          "missing required Mcp-Name header for " + body_method,
+          "missing required Mcp-Name header for " + bm,
         )
       }
-      validate_name_header(name, extract_body_string(json, "params", field))
+      let dec = match decode_mirrored_header(n) {
+        Ok(v) => v
+        Err(r) => raise @types.HeaderMismatch("Mcp-Name: " + r)
+      }
+      let _ = if dec != body_s(f).unwrap_or("") {
+        raise @types.HeaderMismatch("Mcp-Name header does not match body value")
+      }
     }
-  }
-  if !is_notif && body_method == "tools/call" {
-    match extract_body_string(json, "params", "name") {
-      Some(name) =>
-        match (self.tool_schema_resolver.val)(name) {
-          Some(schema) => {
-            let arguments = match json {
-              Object(fields) =>
-                match fields.get("params") {
-                  Some(Object(params)) =>
-                    params.get("arguments").unwrap_or(Json::object({}))
-                  _ => Json::object({})
-                }
-              _ => Json::object({})
-            }
-            let headers : Array[(String, String)] = []
-            for name, value in req.headers {
-              headers.push((name.0, value))
-            }
-            match validate_tool_parameter_headers(schema, arguments, headers) {
-              Ok(_) => ()
-              Err(reason) => raise @types.HeaderMismatch(reason)
-            }
-          }
-          None => ()
-        }
-      None => ()
+    if bm == "tools/call" &&
+      body_s("name") is Some(tn) &&
+      (s.tool_schema_resolver.val)(tn) is Some(sc) {
+      let args = if j is { "params": { "arguments": a, .. }, .. } {
+        a
+      } else {
+        {}
+      }
+      let hs : Array[(String, String)] = []
+      for n, v in req.headers {
+        hs.push((n.0, v))
+      }
+      let _ = if validate_tool_parameter_headers(sc, args, hs) is Err(r) {
+        raise @types.HeaderMismatch(r)
+      }
     }
-  }
-  // Required body `_meta` fields (requests only; notifications carry no
-  // mandatory `_meta` in this revision, so they are left unconstrained).
-  // Headers are valid at this point; a request whose `_meta` is missing a
-  // required field (or carries it with the wrong type) is malformed and
-  // gets `Invalid params` (-32602), returned as HTTP 400 by the caller.
-  // `body_pv` doubles as the protocolVersion presence check: it is `None`
-  // when the field is absent or not a string.
-  if !is_notif {
-    if body_pv is None {
+    let _ = if bpv is None {
       raise @types.InvalidParams(
         "Missing required _meta field: io.modelcontextprotocol/protocolVersion",
       )
     }
-    if !(extract_meta_field(json, "io.modelcontextprotocol/clientCapabilities")
-      is Some(Object(_))) {
+    if !(meta_f("io.modelcontextprotocol/clientCapabilities") is Some(Object(_))) {
       raise @types.InvalidParams(
         "Missing required _meta field: io.modelcontextprotocol/clientCapabilities",
       )
@@ -483,144 +345,61 @@ fn HttpTransport::validate_request_headers(
 }
 
 ///|
-/// Validate an `Mcp-Name` header value: decode Base64 sentinels, reject
-/// invalid characters in plain values, and compare with the body value.
-fn validate_name_header(
-  header_value : String,
-  body_value : String?,
-) -> Unit raise @types.MCPError {
-  let expected = body_value.unwrap_or("")
-  let decoded = match decode_mirrored_header(header_value) {
-    Ok(value) => value
-    Err(reason) => raise @types.HeaderMismatch("Mcp-Name: " + reason)
-  }
-  if decoded != expected {
-    raise @types.HeaderMismatch("Mcp-Name header does not match body value")
-  }
-}
-
-///|
-/// Extract `_meta[key]` from a JSON-RPC message body.
-fn extract_meta_field(body : Json, key : String) -> Json? {
-  if body is Object(obj) {
-    match obj.get("params") {
-      Some(Object(params)) =>
-        match params.get("_meta") {
-          Some(Object(meta)) => meta.get(key)
-          _ => None
-        }
-      _ => None
-    }
-  } else {
-    None
-  }
-}
-
-///|
-/// Extract `_meta[key]` as a string from a JSON-RPC message body.
-fn extract_meta_string(body : Json, key : String) -> String? {
-  match extract_meta_field(body, key) {
-    Some(String(s)) => Some(s)
-    _ => None
-  }
-}
-
-///|
-/// Extract `body[parent][child]` as a string.
-fn extract_body_string(body : Json, parent : String, child : String) -> String? {
-  if body is Object(obj) {
-    match obj.get(parent) {
-      Some(Object(p)) =>
-        match p.get(child) {
-          Some(String(s)) => Some(s)
-          _ => None
-        }
-      _ => None
-    }
-  } else {
-    None
-  }
-}
-
-///|
-pub async fn HttpTransport::receive_decoded_request(
-  self : HttpTransport,
-) -> DecodedHttpRequest? raise @types.TransportError {
-  Some(self.pending_requests.get()) catch {
+pub async fn HT::receive_decoded_request(
+  s : Self,
+) -> DecodedHttpRequest? raise TErr {
+  Some(s.pending_requests.get()) catch {
     e => raise @types.ReadError(e.to_string())
   }
 }
 
 ///|
-/// Preserve the existing string-based authenticated transport API.
-pub async fn HttpTransport::receive_authenticated_request(
-  self : HttpTransport,
-) -> AuthenticatedRequest? raise @types.TransportError {
-  self.receive_decoded_request().map(fn(request) { request.envelope })
+pub async fn HT::receive_authenticated_request(
+  s : Self,
+) -> AuthenticatedRequest? raise TErr {
+  s.receive_decoded_request().map(r => r.envelope)
 }
 
 ///|
-/// Low-level compatibility adapter. Runtime consumers should retain the authenticated envelope.
-pub async fn HttpTransport::receive_request(
-  self : HttpTransport,
-) -> (String, @async.Queue[String])? raise @types.TransportError {
-  self
-  .receive_authenticated_request()
-  .map(fn(request) { (request.message, request.reply) })
+pub async fn HT::receive_request(
+  s : Self,
+) -> (String, @async.Queue[String])? raise TErr {
+  s.receive_authenticated_request().map(r => (r.message, r.reply))
 }
 
 ///|
-pub async fn HttpTransport::receive(
-  self : HttpTransport,
-) -> String? raise @types.TransportError {
-  match self.receive_request() {
-    Some((message, reply_queue)) => {
-      match id_key_from_message(message) {
-        Some(id_key) => self.pending_reply_queues.set(id_key, reply_queue)
-        None => ()
+pub async fn HT::receive(s : Self) -> String? raise TErr {
+  match s.receive_request() {
+    Some((msg, q)) => {
+      let _ = if id_key_from_message(msg) is Some(k) {
+        s.pending_reply_queues[k] = q
       }
-      Some(message)
+      Some(msg)
     }
     None => None
   }
 }
 
 ///|
-pub async fn HttpTransport::send(
-  self : HttpTransport,
-  message : String,
-) -> Unit raise @types.TransportError {
-  let id_key = match id_key_from_message(message) {
-    Some(id) => id
-    None =>
-      raise @types.InvalidState("Cannot route response without a JSON-RPC id")
+pub async fn HT::send(s : Self, message : String) -> Unit raise TErr {
+  guard id_key_from_message(message) is Some(k) else {
+    raise @types.InvalidState("Cannot route response without a JSON-RPC id")
   }
-  match self.pending_reply_queues.get(id_key) {
-    Some(q) => {
-      self.pending_reply_queues.remove(id_key)
-      q.put(message) catch {
-        e => raise @types.WriteError(e.to_string())
-      }
-    }
-    None =>
-      raise @types.InvalidState(
-        "No pending HTTP request for JSON-RPC id: " + id_key,
-      )
+  guard s.pending_reply_queues.get(k) is Some(q) else {
+    raise @types.InvalidState("No pending HTTP request for JSON-RPC id: " + k)
+  }
+  s.pending_reply_queues.remove(k)
+  q.put(message) catch {
+    e => raise @types.WriteError(e.to_string())
   }
 }
 
 ///|
-/// Trait-required stub. Server→client notifications over HTTP flow through
-/// `MCPServer`'s per-subscription reply handles (`subscriptions/listen`),
-/// not through this transport; the legacy GET-SSE event queue is gone.
-pub fn HttpTransport::send_notification(
-  self : HttpTransport,
-  _notification : @types.Notification,
-) -> Unit {
-  ignore(self)
+pub fn HT::send_notification(_s : Self, _n : Notif) -> Unit {
+  ()
 }
 
 ///|
-pub fn HttpTransport::close(self : HttpTransport) -> Unit {
-  ignore(self)
+pub fn HT::close(_s : Self) -> Unit {
+  ()
 }

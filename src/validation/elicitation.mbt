@@ -1,16 +1,13 @@
 ///|
-/// A snapshot of the requested form's constraints, compiled before user code
-/// runs. URL mode deliberately has no form validator.
 pub struct ElicitationValidator {
   priv form : CompiledSchema?
 }
 
 ///|
 pub fn ElicitationValidator::compile(
-  request : Json,
-) -> ElicitationValidator raise @types.MCPError {
-  let request = @types.ElicitationRequest::from_json(owned_json(request))
-  let form = match request {
+  req : Json,
+) -> ElicitationValidator raise Err {
+  let form = match @types.ElicitationRequest::from_json(owned_json(req)) {
     Form(_, requested_schema~, ..) =>
       Some(
         CompiledSchema::compile(requested_schema, "elicitation requestedSchema"),
@@ -21,25 +18,25 @@ pub fn ElicitationValidator::compile(
 }
 
 ///|
-/// Validate raw content so decimal constraints are not rounded through the
-/// convenience ElicitationValue::Number(Double) model.
 pub fn ElicitationValidator::check_response(
-  self : ElicitationValidator,
-  response : Json,
-) -> Unit raise @types.MCPError {
-  let result = @types.ElicitationResult::from_json(response)
-  match (self.form, result.action) {
+  s : Self,
+  resp : Json,
+) -> Unit raise Err {
+  let r = @types.ElicitationResult::from_json(resp)
+  match (s.form, r.action) {
     (Some(plan), @types.Accept) => {
-      guard response is Object(fields) && fields.get("content") is Some(content) else {
+      guard resp is Object(f) && f.get("content") is Some(c) else {
         raise @types.InvalidParams("Accepted form elicitation requires content")
       }
-      plan.check_input(content)
+      plan.check_input(c)
     }
     _ =>
-      if result.content is Some(_) {
-        raise @types.InvalidParams(
-          "Elicitation content is only allowed for accepted forms",
-        )
-      }
+      ignore(
+        if r.content is Some(_) {
+          raise @types.InvalidParams(
+            "Elicitation content is only allowed for accepted forms",
+          )
+        },
+      )
   }
 }

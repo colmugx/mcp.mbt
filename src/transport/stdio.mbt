@@ -1,104 +1,74 @@
 ///|
-/// StdioTransport with buffered I/O for improved performance.
-/// Buffering reduces the number of syscalls and context switches,
-/// which is critical for high-frequency request/response patterns.
+type ST = StdioTransport
+
+///|
 pub struct StdioTransport {
   mut closed : Bool
-  // @stdio.stdin is already buffered internally, so use it directly
   reader : @stdio.Input
-  // Buffer writes with 8KB buffer to reduce syscalls
-  // (stdout is not buffered by default, so we wrap it)
   writer : @io.BufferedWriter[@stdio.Output]
 }
 
 ///|
-pub fn StdioTransport::StdioTransport() -> StdioTransport {
+pub fn ST::StdioTransport() -> ST {
   {
     closed: false,
-    // stdin is already buffered internally (has ReaderBuffer)
     reader: @stdio.stdin,
-    // Wrap stdout with BufferedWriter to batch writes (8KB buffer)
     writer: @io.BufferedWriter::BufferedWriter(@stdio.stdout, size=8192),
   }
 }
 
 ///|
-pub async fn StdioTransport::receive(
-  self : StdioTransport,
-) -> String? raise @types.TransportError {
-  if self.closed {
-    return None
-  }
-  // Use the Reader trait's read_until method
-  // (stdin is already buffered, so this is efficient)
-  let line_opt = self.reader.text.read_until("\n") catch {
+pub async fn ST::receive(s : Self) -> String? raise TErr {
+  let _ = if s.closed { return None }
+  let line = s.reader.text.read_until("\n") catch {
     e => raise @types.ReadError("Failed to read from stdin: \{Repr(e)}")
   }
-  match line_opt {
+  match line {
     None => {
-      self.closed = true
+      s.closed = true
       None
     }
-    Some(line_view) => {
-      let message = line_view.trim().to_owned()
-      if message.is_empty() {
-        return self.receive()
+    Some(lv) => {
+      let m = lv.trim().to_owned()
+      if m.is_empty() {
+        s.receive()
+      } else {
+        Some(m)
       }
-      Some(message)
     }
   }
 }
 
 ///|
-pub async fn StdioTransport::send(
-  self : StdioTransport,
-  message : String,
-) -> Unit raise @types.TransportError {
-  if self.closed {
-    raise @types.InvalidState("Cannot send on closed transport")
-  }
-  validate_jsonrpc_message(message) catch {
-    e => raise @types.WriteError("Invalid JSON-RPC message: " + e.message())
-  }
-  // Write to buffered writer (batches small writes)
-  self.writer.write(@utf8.encode(message)) catch {
+async fn ST::write_line(s : Self, line : String) -> Unit raise TErr {
+  s.writer.write(@utf8.encode(line + "\n")) catch {
     e => raise @types.WriteError("Failed to write to stdout: \{Repr(e)}")
   }
-  self.writer.write(@utf8.encode("\n")) catch {
-    e => raise @types.WriteError("Failed to write newline: \{Repr(e)}")
-  }
-  // Flush immediately to ensure message is sent
-  // (important for request-response pattern)
-  self.writer.flush() catch {
+  s.writer.flush() catch {
     e => raise @types.WriteError("Failed to flush stdout: " + e.to_string())
   }
 }
 
 ///|
-pub async fn StdioTransport::send_notification(
-  self : StdioTransport,
-  notification : @types.Notification,
-) -> Unit raise @types.TransportError {
-  if self.closed {
+pub async fn ST::send(s : Self, message : String) -> Unit raise TErr {
+  let _ = if s.closed {
     raise @types.InvalidState("Cannot send on closed transport")
   }
-  let json = notification.to_jsonrpc_string()
-  // Write to buffered writer
-  self.writer.write(@utf8.encode(json)) catch {
-    e => raise @types.WriteError("Failed to send notification: \{Repr(e)}")
+  validate_jsonrpc_message(message) catch {
+    e => raise @types.WriteError("Invalid JSON-RPC message: " + e.message())
   }
-  self.writer.write(@utf8.encode("\n")) catch {
-    e => raise @types.WriteError("Failed to write newline: \{Repr(e)}")
-  }
-  self.writer.flush() catch {
-    e =>
-      raise @types.WriteError("Failed to flush notification: " + e.to_string())
-  }
+  s.write_line(message)
 }
 
 ///|
-pub fn StdioTransport::close(self : StdioTransport) -> Unit {
-  if !self.closed {
-    self.closed = true
+pub async fn ST::send_notification(s : Self, n : Notif) -> Unit raise TErr {
+  let _ = if s.closed {
+    raise @types.InvalidState("Cannot send on closed transport")
   }
+  s.write_line(n.to_jsonrpc_string())
+}
+
+///|
+pub fn ST::close(s : Self) -> Unit {
+  s.closed = true
 }

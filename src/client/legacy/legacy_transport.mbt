@@ -1,49 +1,47 @@
 ///|
-/// Internal transport wrapper for `LegacyClient`.
-///
-/// `LegacyClient` must be able to accept a modern `@transport.AnyTransport` (for
-/// callers that already have one) or the legacy session-aware HTTP transport (for
-/// `connect_http`). This private enum keeps both shapes inside the legacy package
-/// without adding a variant to the closed `AnyTransport` enum in the transport
-/// package.
+using @types {
+  type MCPError,
+  type ServerInfo,
+  type Notification,
+  type TransportError,
+}
+
+///|
+type StrPair = (String, String)
+
+///|
 pub enum LegacyTransport {
   Wrapped(@transport.AnyTransport)
   HttpSession(LegacyHttpSessionTransport)
 }
 
 ///|
-async fn LegacyTransport::send(
-  self : LegacyTransport,
-  message : String,
-) -> Unit {
-  match self {
-    Wrapped(t) => t.send(message)
-    HttpSession(t) => t.send(message)
+async fn LegacyTransport::send(s : Self, m : String) -> Unit {
+  match s {
+    Wrapped(t) => t.send(m)
+    HttpSession(t) => t.send(m)
   }
 }
 
 ///|
-async fn LegacyTransport::receive(self : LegacyTransport) -> String? {
-  match self {
+async fn LegacyTransport::receive(s : Self) -> String? {
+  match s {
     Wrapped(t) => t.receive()
     HttpSession(t) => t.receive()
   }
 }
 
 ///|
-async fn LegacyTransport::send_notification(
-  self : LegacyTransport,
-  notification : @types.Notification,
-) -> Unit {
-  match self {
-    Wrapped(t) => t.send_notification(notification)
-    HttpSession(t) => t.send_notification(notification)
+async fn LegacyTransport::send_notification(s : Self, n : Notification) -> Unit {
+  match s {
+    Wrapped(t) => t.send_notification(n)
+    HttpSession(t) => t.send_notification(n)
   }
 }
 
 ///|
-async fn LegacyTransport::close(self : LegacyTransport) -> Unit {
-  match self {
+async fn LegacyTransport::close(s : Self) -> Unit {
+  match s {
     Wrapped(t) => t.close()
     HttpSession(t) => t.close()
   }

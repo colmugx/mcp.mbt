@@ -1,19 +1,7 @@
 ///|
-/// StdioClientTransport — MCP host/client connecting to a local MCP server
-/// via spawned child process.
-///
-/// Follows the MCP specification: the host spawns the server as a subprocess,
-/// communicates via newline-delimited JSON-RPC over stdin/stdout pipes.
-/// Stderr passes through to the parent for server-side logging.
-///
-/// Two-phase initialization:
-///   1. `new()` stores configuration (command, arguments, env)
-///   2. `start(group)` creates pipes and spawns the child process
-///
-/// Graceful shutdown (per MCP spec):
-///   1. Close stdin pipe → signals EOF to child
-///   2. Child detects EOF and exits
-///   3. TaskGroup cancel_handler (SIGTERM → 5s → SIGKILL) handles stubborn processes
+type SCT = StdioClientTransport
+
+///|
 pub struct StdioClientTransport {
   cmd : String
   args : Array[String]
@@ -26,207 +14,148 @@ pub struct StdioClientTransport {
 }
 
 ///|
-pub fn StdioClientTransport::StdioClientTransport(
+pub fn SCT::StdioClientTransport(
   cmd~ : String,
   args~ : Array[String] = [],
   extra_env~ : Map[String, String] = {},
-) -> StdioClientTransport {
+) -> SCT {
+  let (closed, reader, raw_writer, writer) = (false, None, None, None)
   {
     cmd,
     args,
     extra_env,
-    closed: false,
-    reader: None,
-    raw_writer: None,
-    writer: None,
+    closed,
+    reader,
+    raw_writer,
+    writer,
     send_mutex: @async.Mutex::Mutex(),
   }
 }
 
 ///|
-/// Spawn the child process inside the given TaskGroup.
-/// Creates stdin/stdout pipes, spawns the process, and wraps the writer
-/// in a BufferedWriter (8KB) for efficient I/O.
-///
-/// Must be called before `send()` / `receive()`.
-pub async fn StdioClientTransport::start(
-  self : StdioClientTransport,
-  group : @async.TaskGroup,
-) -> Unit raise @types.TransportError {
-  if self.closed {
+pub async fn SCT::start(s : Self, group : @async.TaskGroup) -> Unit raise TErr {
+  let _ = if s.closed {
     raise @types.InvalidState("Cannot start a closed transport")
   }
-  if self.reader is Some(_) {
+  let _ = if s.reader is Some(_) {
     raise @types.InvalidState("Transport already started")
   }
-  // Create pipes for child stdin (host writes → child reads)
-  let (stdin_input, stdin_writer) = @process.write_to_process() catch {
+  let (in_inp, in_w) = @process.write_to_process() catch {
     e => raise @types.WriteError("Failed to create stdin pipe: \{e}")
   }
-  errdefer stdin_writer.close()
-  // Create pipes for child stdout (child writes → host reads)
-  let (stdout_reader, stdout_output) = @process.read_from_process() catch {
+  errdefer in_w.close()
+  let (out_r, out_out) = @process.read_from_process() catch {
     e => raise @types.ReadError("Failed to create stdout pipe: \{e}")
   }
-  errdefer stdout_reader.close()
-  // Spawn the child process with graceful cancel (SIGTERM → 5s → SIGKILL)
-  let _process = @process.spawn(
-    group,
-    self.cmd,
-    self.args,
-    extra_env=self.extra_env,
-    stdin=@process.ProcessInput::Shared(stdin_input),
-    stdout=@process.ProcessOutput::Shared(stdout_output),
-    cancel_handler=@process.graceful_cancel(timeout=5000),
-    no_wait=true,
-  ) catch {
-    e => raise @types.WriteError("Failed to spawn process '\{self.cmd}': \{e}")
-  }
-  self.reader = Some(stdout_reader)
-  self.raw_writer = Some(stdin_writer)
-  self.writer = Some(
-    @io.BufferedWriter::BufferedWriter(stdin_writer, size=8192),
+  errdefer out_r.close()
+  ignore(
+    @process.spawn(
+      group,
+      s.cmd,
+      s.args,
+      extra_env=s.extra_env,
+      stdin=@process.ProcessInput::Shared(in_inp),
+      stdout=@process.ProcessOutput::Shared(out_out),
+      cancel_handler=@process.graceful_cancel(timeout=5000),
+      no_wait=true,
+    ) catch {
+      e => raise @types.WriteError("Failed to spawn process '\{s.cmd}': \{e}")
+    },
   )
+  s.reader = Some(out_r)
+  s.raw_writer = Some(in_w)
+  s.writer = Some(@io.BufferedWriter::BufferedWriter(in_w, size=8192))
 }
 
 ///|
-/// Read one JSON-RPC message from the child's stdout.
-/// Returns None on EOF (child closed stdout / process exited).
-pub async fn StdioClientTransport::receive(
-  self : StdioClientTransport,
-) -> String? {
-  if self.closed {
-    return None
+pub async fn SCT::receive(s : Self) -> String? {
+  let _ = if s.closed { return None }
+  guard s.reader is Some(r) else {
+    raise @types.InvalidState("Transport not started — call start() first")
   }
-  let reader = match self.reader {
-    Some(r) => r
-    None =>
-      raise @types.InvalidState("Transport not started — call start() first")
-  }
-  let line_opt = reader.text.read_until("\n") catch {
+  let line = r.text.read_until("\n") catch {
     e => raise transport_read_error(e, "Failed to read from child process: ")
   }
-  match line_opt {
+  match line {
     None => {
-      self.closed = true
+      s.closed = true
       None
     }
-    Some(line_view) => {
-      let message = line_view.trim().to_owned()
-      if message.is_empty() {
-        return self.receive()
+    Some(lv) => {
+      let m = lv.trim().to_owned()
+      if m.is_empty() {
+        s.receive()
+      } else {
+        Some(m)
       }
-      Some(message)
     }
   }
 }
 
 ///|
-/// Send a JSON-RPC message to the child's stdin.
-/// Validates the message, writes it with a newline, and flushes immediately.
-pub async fn StdioClientTransport::send(
-  self : StdioClientTransport,
-  message : String,
-) -> Unit {
-  let parsed = @validation.parse_json(message) catch {
+pub async fn SCT::send(s : Self, message : String) -> Unit {
+  let p = @validation.parse_json(message) catch {
     _ => raise @types.WriteError("Invalid JSON-RPC message: Invalid JSON")
   }
-  self.send_impl(message, parsed)
+  s.send_impl(message, p)
 }
 
 ///|
-/// Structured entry point: validate the decoded envelope and serialize only
-/// once for the stdio wire frame.
-pub async fn StdioClientTransport::send_json(
-  self : StdioClientTransport,
-  parsed : Json,
-) -> Unit {
+pub async fn SCT::send_json(s : Self, parsed : Json) -> Unit {
   validate_jsonrpc_value(parsed)
-  self.send_impl(parsed.stringify(), parsed)
+  s.send_impl(parsed.stringify(), parsed)
 }
 
 ///|
-async fn StdioClientTransport::send_impl(
-  self : StdioClientTransport,
-  message : String,
-  parsed : Json,
-) -> Unit {
-  self.send_mutex.acquire()
-  defer self.send_mutex.release()
-  if self.closed {
+async fn SCT::write_raw(s : Self, line : String) -> Unit {
+  let _ = if s.closed {
     raise @types.InvalidState("Cannot send on closed transport")
   }
-  let writer = match self.writer {
-    Some(w) => w
-    None =>
-      raise @types.InvalidState("Transport not started — call start() first")
+  guard s.writer is Some(w) else {
+    raise @types.InvalidState("Transport not started — call start() first")
   }
-  validate_jsonrpc_value(parsed) catch {
-    e => raise @types.WriteError("Invalid JSON-RPC message: " + e.message())
-  }
-  // A failed partial frame cannot safely be followed by another JSON-RPC line.
-  errdefer self.close()
-  // Encode and write the complete line in one operation. This avoids a
-  // second byte-array allocation and a second BufferedWriter call per RPC.
-  writer.write(@utf8.encode(message + "\n")) catch {
+  errdefer s.close()
+  w.write(@utf8.encode(line + "\n")) catch {
     e =>
       raise transport_write_error(
         e, "Failed to write JSON-RPC line to child stdin: ",
       )
   }
-  writer.flush() catch {
+  w.flush() catch {
     e => raise transport_write_error(e, "Failed to flush child stdin: ")
   }
 }
 
 ///|
-/// Send a JSON-RPC notification (no id, fire-and-forget) to the child's stdin.
-pub async fn StdioClientTransport::send_notification(
-  self : StdioClientTransport,
-  notification : @types.Notification,
-) -> Unit {
-  self.send_mutex.acquire()
-  defer self.send_mutex.release()
-  if self.closed {
+async fn SCT::send_impl(s : Self, message : String, parsed : Json) -> Unit {
+  s.send_mutex.acquire()
+  defer s.send_mutex.release()
+  let _ = if s.closed {
     raise @types.InvalidState("Cannot send on closed transport")
   }
-  let writer = match self.writer {
-    Some(w) => w
-    None =>
-      raise @types.InvalidState("Transport not started — call start() first")
+  guard s.writer is Some(_) else {
+    raise @types.InvalidState("Transport not started — call start() first")
   }
-  let json = notification.to_jsonrpc_string()
-  errdefer self.close()
-  writer.write(@utf8.encode(json + "\n")) catch {
-    e => raise transport_write_error(e, "Failed to send notification: ")
+  validate_jsonrpc_value(parsed) catch {
+    e => raise @types.WriteError("Invalid JSON-RPC message: " + e.message())
   }
-  writer.flush() catch {
-    e => raise transport_write_error(e, "Failed to flush notification: ")
-  }
+  s.write_raw(message)
 }
 
 ///|
-/// Graceful shutdown per MCP spec:
-/// 1. Close stdin writer → signals EOF to child process
-/// 2. Close stdout reader → release pipe resources
-/// 3. Mark transport as closed
-/// The TaskGroup's cancel_handler handles forced termination if needed.
-pub fn StdioClientTransport::close(self : StdioClientTransport) -> Unit {
-  if self.closed {
-    return
-  }
-  // Close writer first (signals EOF to child's stdin)
-  match self.raw_writer {
-    Some(w) => w.close()
-    None => ()
-  }
-  self.writer = None
-  self.raw_writer = None
-  // Close reader
-  match self.reader {
-    Some(r) => r.close()
-    None => ()
-  }
-  self.reader = None
-  self.closed = true
+pub async fn SCT::send_notification(s : Self, n : Notif) -> Unit {
+  s.send_mutex.acquire()
+  defer s.send_mutex.release()
+  s.write_raw(n.to_jsonrpc_string())
+}
+
+///|
+pub fn SCT::close(s : Self) -> Unit {
+  let _ = if s.closed { return }
+  let _ = if s.raw_writer is Some(w) { w.close() }
+  let _ = if s.reader is Some(r) { r.close() }
+  s.writer = None
+  s.raw_writer = None
+  s.reader = None
+  s.closed = true
 }

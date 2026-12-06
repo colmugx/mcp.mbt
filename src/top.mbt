@@ -1,9 +1,7 @@
 ///|
-/// Parse schema/instance JSON without discarding numeric literal precision.
 pub using @validation {parse_json}
 
 ///|
-/// Protocol types
 pub using @ptypes {
   type MCPError,
   type TransportError,
@@ -74,7 +72,6 @@ pub using @ptypes {
 }
 
 ///|
-/// Protocol tool types
 pub using @ptool {
   trait Tool,
   type ToolResult,
@@ -87,7 +84,6 @@ pub using @ptool {
 }
 
 ///|
-/// Protocol core
 pub using @pcore {
   trait Params,
   type JsonSchema,
@@ -97,7 +93,6 @@ pub using @pcore {
 }
 
 ///|
-/// Server
 pub using @server {type MCPServer, type CompletionRegistry}
 
 ///|
@@ -110,7 +105,6 @@ pub using @runtime {
 }
 
 ///|
-/// Client and Host
 pub using @client {
   type MCPClient,
   type MCPHost,

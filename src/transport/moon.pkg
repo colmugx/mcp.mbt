@@ -32,7 +32,7 @@ import {
 // process) are unused on those targets; unused_package is noise for gated
 // packages and cannot be suppressed per-target or per-file.
 
-warnings = "-unused_package"
+warnings = "-unused_package-unused_async-unused_error_type-struct_never_constructed-unused_value"
 
 // http_client/sse rely on @http.Client streaming APIs, which moonbitlang/
 // async ships only for native+wasm (client.mbt) and js (client.js.mbt); they
@@ -50,7 +50,7 @@ options(
   ],
   targets: {
     "unimplemented.mbt": [ "wasm-gc" ],
-    "unimplemented_js.mbt": [ "js" ],
+    "unimplemented_js.mbt": [ "js", "wasm-gc" ],
     "stdio.mbt": [ "native", "wasm" ],
     "stdio_client.mbt": [ "native", "wasm" ],
     "stdio_client_js.mbt": [ "js" ],

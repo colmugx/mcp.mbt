@@ -8,7 +8,6 @@ pub using @types {
 }
 
 ///|
-/// A resource read completes with multiple contents or suspends for client input.
 #derive(Eq, Debug)
 pub(all) enum ResourceReadOutcome {
   Complete(ResourceReadResult)
@@ -41,9 +40,3 @@ pub(open) trait ResourceMRTR {
     @types.MCPError,
   ]
 }
-
-///|
-pub extend ResourceReadOutcome with Eq::{not_equal, equal}
-
-///|
-pub extend ResourceReadOutcome with @moonbitlang/core/debug.Debug::{to_repr}
