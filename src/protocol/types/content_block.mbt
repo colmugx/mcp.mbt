@@ -6,21 +6,14 @@ pub(all) enum ContentBlock {
   Audio(String, mime_type~ : String, metadata~ : ContentMetadata)
   ResourceLink(ResourceLinkData, metadata~ : ContentMetadata)
   EmbeddedResource(ResourceContents, metadata~ : ContentMetadata)
-  /// A future content type, retained without interpreting its fields.
   Unknown(Json)
 }
-
-///|
-pub extend ContentBlock with Eq::{equal, not_equal}
-
-///|
-pub extend ContentBlock with Debug::{to_repr}
 
 ///|
 pub fn ContentBlock::text(
   text : String,
   metadata~ : ContentMetadata = ContentMetadata::empty(),
-) -> ContentBlock {
+) -> Self {
   Text(text, metadata~)
 }
 
@@ -29,7 +22,7 @@ pub fn ContentBlock::image(
   data : String,
   mime_type~ : String,
   metadata~ : ContentMetadata = ContentMetadata::empty(),
-) -> ContentBlock {
+) -> Self {
   Image(data, mime_type~, metadata~)
 }
 
@@ -38,7 +31,7 @@ pub fn ContentBlock::audio(
   data : String,
   mime_type~ : String,
   metadata~ : ContentMetadata = ContentMetadata::empty(),
-) -> ContentBlock {
+) -> Self {
   Audio(data, mime_type~, metadata~)
 }
 
@@ -52,17 +45,10 @@ pub fn ContentBlock::resource_link(
   size? : Int32,
   icons? : Array[Icon],
   metadata~ : ContentMetadata = ContentMetadata::empty(),
-) -> ContentBlock {
+) -> Self {
+  let size = size.map(JsonInteger::from_int)
   ResourceLink(
-    {
-      uri,
-      name,
-      title,
-      description,
-      mime_type,
-      size: size.map(JsonInteger::from_int),
-      icons,
-    },
+    { uri, name, title, description, mime_type, size, icons, },
     metadata~,
   )
 }
@@ -71,98 +57,80 @@ pub fn ContentBlock::resource_link(
 pub fn ContentBlock::resource(
   resource : ResourceContents,
   metadata~ : ContentMetadata = ContentMetadata::empty(),
-) -> ContentBlock {
+) -> Self {
   EmbeddedResource(resource, metadata~)
 }
 
 ///|
-let resource_link_fields : Array[String] = [
+let rlink_k : ArrS = [
   "type", "uri", "name", "title", "description", "mimeType", "size", "icons",
 ]
 
 ///|
-pub fn ContentBlock::from_json(value : Json) -> ContentBlock raise MCPError {
-  let fields = wire_object(value)
-  match wire_string(fields, "type") {
-    "text" =>
-      Text(
-        wire_string(fields, "text"),
-        metadata=ContentMetadata::from_fields(fields, ["type", "text"]),
-      )
+pub fn ContentBlock::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let mf = ks => ContentMetadata::from_fields(f, ks)
+  match w_str(f, "type") {
+    "text" => Text(w_str(f, "text"), metadata=mf(["type", "text"]))
     "image" =>
       Image(
-        wire_string(fields, "data"),
-        mime_type=wire_string(fields, "mimeType"),
-        metadata=ContentMetadata::from_fields(fields, [
-          "type", "data", "mimeType",
-        ]),
+        w_str(f, "data"),
+        mime_type=w_str(f, "mimeType"),
+        metadata=mf(["type", "data", "mimeType"]),
       )
     "audio" =>
       Audio(
-        wire_string(fields, "data"),
-        mime_type=wire_string(fields, "mimeType"),
-        metadata=ContentMetadata::from_fields(fields, [
-          "type", "data", "mimeType",
-        ]),
+        w_str(f, "data"),
+        mime_type=w_str(f, "mimeType"),
+        metadata=mf(["type", "data", "mimeType"]),
       )
     "resource_link" =>
-      ResourceLink(
-        ResourceLinkData::from_fields(fields),
-        metadata=ContentMetadata::from_fields(fields, resource_link_fields),
-      )
-    "resource" => {
-      let resource = match fields.get("resource") {
-        Some(resource) => ResourceContents::from_json(resource)
-        None => raise InvalidParams("Missing embedded resource")
-      }
+      ResourceLink(ResourceLinkData::from_fields(f), metadata=mf(rlink_k))
+    "resource" =>
       EmbeddedResource(
-        resource,
-        metadata=ContentMetadata::from_fields(fields, ["type", "resource"]),
+        ResourceContents::from_json(
+          opt_p(f.get("resource"), "Missing embedded resource"),
+        ),
+        metadata=mf(["type", "resource"]),
       )
-    }
-    _ => Unknown(Json::object(fields.copy()))
+    _ => Unknown(jo(f.copy()))
   }
 }
 
 ///|
-pub impl ToJson for ContentBlock with fn to_json(self) {
-  match self {
-    Text(text, metadata~) => {
-      let fields = metadata.fields(["type", "text"])
-      fields.set("type", Json::string("text"))
-      fields.set("text", Json::string(text))
-      Json::object(fields)
+pub impl ToJson for ContentBlock with fn to_json(s) {
+  let mk = (m : ContentMetadata, ks : ArrS, t : String) => {
+    let f = m.fields(ks)
+    f["type"] = js(t)
+    f
+  }
+  match s {
+    Text(t, metadata~) => {
+      let f = mk(metadata, ["type", "text"], "text")
+      f["text"] = js(t)
+      jo(f)
     }
-    Image(data, mime_type~, metadata~) => {
-      let fields = metadata.fields(["type", "data", "mimeType"])
-      fields.set("type", Json::string("image"))
-      fields.set("data", Json::string(data))
-      fields.set("mimeType", Json::string(mime_type))
-      Json::object(fields)
+    Image(d, mime_type~, metadata~) => {
+      let f = mk(metadata, ["type", "data", "mimeType"], "image")
+      p2(f, "data", js(d), "mimeType", js(mime_type))
+      jo(f)
     }
-    Audio(data, mime_type~, metadata~) => {
-      let fields = metadata.fields(["type", "data", "mimeType"])
-      fields.set("type", Json::string("audio"))
-      fields.set("data", Json::string(data))
-      fields.set("mimeType", Json::string(mime_type))
-      Json::object(fields)
+    Audio(d, mime_type~, metadata~) => {
+      let f = mk(metadata, ["type", "data", "mimeType"], "audio")
+      p2(f, "data", js(d), "mimeType", js(mime_type))
+      jo(f)
     }
-    ResourceLink(link, metadata~) => {
-      let fields = metadata.fields(resource_link_fields)
-      fields.set("type", Json::string("resource_link"))
-      link.put_fields(fields)
-      Json::object(fields)
+    ResourceLink(l, metadata~) => {
+      let f = mk(metadata, rlink_k, "resource_link")
+      l.put_fields(f)
+      jo(f)
     }
-    EmbeddedResource(resource, metadata~) => {
-      let fields = metadata.fields(["type", "resource"])
-      fields.set("type", Json::string("resource"))
-      fields.set("resource", resource.to_json())
-      Json::object(fields)
+    EmbeddedResource(r, metadata~) => {
+      let f = mk(metadata, ["type", "resource"], "resource")
+      f["resource"] = Json(r)
+      jo(f)
     }
-    Unknown(Object(fields)) => Json::object(fields.copy())
-    Unknown(value) => value
+    Unknown(Object(f)) => jo(f.copy())
+    Unknown(v) => v
   }
 }
-
-///|
-pub extend ContentBlock with ToJson::{to_json}

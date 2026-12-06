@@ -1,59 +1,49 @@
 ///|
 #derive(Eq, Debug)
 pub(all) enum CompletionReference {
-  Prompt(name~ : String, title~ : String?, extensions~ : Map[String, Json])
-  Resource(uri~ : String, extensions~ : Map[String, Json])
+  Prompt(name~ : String, title~ : String?, extensions~ : MapJ)
+  Resource(uri~ : String, extensions~ : MapJ)
 }
 
 ///|
-pub fn CompletionReference::prompt(
-  name : String,
-  title? : String,
-) -> CompletionReference {
-  Prompt(name~, title~, extensions=Map([]))
+pub fn CompletionReference::prompt(name : String, title? : String) -> Self {
+  Prompt(name~, title~, extensions={})
 }
 
 ///|
-pub fn CompletionReference::resource(uri : String) -> CompletionReference {
-  Resource(uri~, extensions=Map([]))
+pub fn CompletionReference::resource(uri : String) -> Self {
+  Resource(uri~, extensions={})
 }
 
 ///|
-pub fn CompletionReference::from_json(
-  value : Json,
-) -> CompletionReference raise MCPError {
-  let fields = wire_object(value)
-  match wire_string(fields, "type") {
+pub fn CompletionReference::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  match w_str(f, "type") {
     "ref/prompt" =>
       Prompt(
-        name=wire_string(fields, "name"),
-        title=wire_optional_string(fields, "title"),
-        extensions=wire_extensions(fields, ["type", "name", "title"]),
+        name=w_str(f, "name"),
+        title=w_ostr(f, "title"),
+        extensions=w_ext(f, ["type", "name", "title"]),
       )
     "ref/resource" =>
-      Resource(
-        uri=wire_string(fields, "uri"),
-        extensions=wire_extensions(fields, ["type", "uri"]),
-      )
+      Resource(uri=w_str(f, "uri"), extensions=w_ext(f, ["type", "uri"]))
     _ => raise InvalidParams("Unknown completion reference type")
   }
 }
 
 ///|
-pub impl ToJson for CompletionReference with fn to_json(self) {
-  match self {
+pub impl ToJson for CompletionReference with fn to_json(s) {
+  match s {
     Prompt(name~, title~, extensions~) => {
-      let fields = wire_extensions(extensions, ["type", "name", "title"])
-      fields.set("type", "ref/prompt")
-      fields.set("name", Json::string(name))
-      wire_put_string(fields, "title", title)
-      Json::object(fields)
+      let f = w_ext(extensions, ["type", "name", "title"])
+      p2(f, "type", "ref/prompt", "name", js(name))
+      w_pstr(f, "title", title)
+      jo(f)
     }
     Resource(uri~, extensions~) => {
-      let fields = wire_extensions(extensions, ["type", "uri"])
-      fields.set("type", "ref/resource")
-      fields.set("uri", Json::string(uri))
-      Json::object(fields)
+      let f = w_ext(extensions, ["type", "uri"])
+      p2(f, "type", "ref/resource", "uri", js(uri))
+      jo(f)
     }
   }
 }
@@ -63,29 +53,24 @@ pub impl ToJson for CompletionReference with fn to_json(self) {
 pub(all) struct CompletionArgument {
   name : String
   value : String
-  extensions : Map[String, Json]
+  extensions : MapJ
 }
 
 ///|
-pub fn CompletionArgument::new(
-  name : String,
-  value : String,
-) -> CompletionArgument {
-  { name, value, extensions: Map([]), }
+pub fn CompletionArgument::new(name : String, value : String) -> Self {
+  { name, value, extensions: {}, }
 }
 
 ///|
 #derive(Eq, Debug)
 pub(all) struct CompletionContext {
   arguments : Map[String, String]?
-  extensions : Map[String, Json]
+  extensions : MapJ
 }
 
 ///|
-pub fn CompletionContext::new(
-  arguments? : Map[String, String],
-) -> CompletionContext {
-  { arguments, extensions: Map([]), }
+pub fn CompletionContext::new(arguments? : Map[String, String]) -> Self {
+  { arguments, extensions: {}, }
 }
 
 ///|
@@ -94,8 +79,8 @@ pub(all) struct CompleteRequestParams {
   reference : CompletionReference
   argument : CompletionArgument
   context : CompletionContext?
-  meta : Map[String, Json]?
-  extensions : Map[String, Json]
+  meta : MapJ?
+  extensions : MapJ
 }
 
 ///|
@@ -103,191 +88,105 @@ pub fn CompleteRequestParams::new(
   reference : CompletionReference,
   argument : CompletionArgument,
   context? : CompletionContext,
-  meta? : Map[String, Json],
-) -> CompleteRequestParams {
-  { reference, argument, context, meta, extensions: Map([]), }
+  meta? : MapJ,
+) -> Self {
+  { reference, argument, context, meta, extensions: {}, }
 }
 
 ///|
-pub fn CompleteRequestParams::from_json(
-  value : Json,
-) -> CompleteRequestParams raise MCPError {
-  let fields = wire_object(value)
-  let reference = CompletionReference::from_json(
-    fields.get("ref").unwrap_or(Json::null()),
-  )
-  let argument = wire_object(fields.get("argument").unwrap_or(Json::null()))
-  let context = match fields.get("context") {
+pub fn CompleteRequestParams::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let reference = CompletionReference::from_json(f.get("ref").unwrap_or(null))
+  let arg = w_obj(f.get("argument").unwrap_or(null))
+  let context = match f.get("context") {
     None => None
-    Some(value) => {
-      let context_fields = wire_object(value)
-      let arguments = match context_fields.get("arguments") {
+    Some(cv) => {
+      let cf = w_obj(cv)
+      let arguments = match cf.get("arguments") {
         None => None
-        Some(value) => {
-          let values = wire_object(value)
-          let arguments : Map[String, String] = Map([])
-          for key, value in values {
-            guard value is String(value) else {
-              raise InvalidParams(
-                "Completion context arguments must be strings",
-              )
-            }
-            arguments.set(key, value)
+        Some(av) => {
+          let m : Map[String, String] = Map([])
+          for k, val in w_obj(av) {
+            m[k] = w_str({ "v": val }, "v")
           }
-          Some(arguments)
+          Some(m)
         }
       }
-      Some({
-        arguments,
-        extensions: wire_extensions(context_fields, ["arguments"]),
-      })
+      Some({ arguments, extensions: w_ext(cf, ["arguments"]), })
     }
   }
-  {
-    reference,
-    argument: {
-      name: wire_string(argument, "name"),
-      value: wire_string(argument, "value"),
-      extensions: wire_extensions(argument, ["name", "value"]),
-    },
-    context,
-    meta: wire_optional_object(fields, "_meta"),
-    extensions: wire_extensions(fields, ["ref", "argument", "context", "_meta"]),
+  let argument : CompletionArgument = {
+    name: w_str(arg, "name"),
+    value: w_str(arg, "value"),
+    extensions: w_ext(arg, ["name", "value"]),
   }
+  let meta = w_oobj(f, "_meta")
+  let extensions = w_ext(f, ["ref", "argument", "context", "_meta"])
+  { reference, argument, context, meta, extensions, }
 }
 
 ///|
-pub impl ToJson for CompleteRequestParams with fn to_json(self) {
-  let fields = wire_extensions(self.extensions, [
-    "ref", "argument", "context", "_meta",
-  ])
-  fields.set("ref", self.reference.to_json())
-  let argument = wire_extensions(self.argument.extensions, ["name", "value"])
-  argument.set("name", Json::string(self.argument.name))
-  argument.set("value", Json::string(self.argument.value))
-  fields.set("argument", Json::object(argument))
-  if self.context is Some(context) {
-    let context_fields = wire_extensions(context.extensions, ["arguments"])
-    if context.arguments is Some(arguments) {
-      let values : Map[String, Json] = Map([])
-      for key, value in arguments {
-        values.set(key, Json::string(value))
+pub fn CompleteRequestParams::to_json(s : Self) -> Json {
+  let f = w_ext(s.extensions, ["ref", "argument", "context", "_meta"])
+  let arg = w_ext(s.argument.extensions, ["name", "value"])
+  p2(arg, "name", js(s.argument.name), "value", js(s.argument.value))
+  p2(f, "ref", Json(s.reference), "argument", jo(arg))
+  if s.context is Some(ctx) {
+    let cf = w_ext(ctx.extensions, ["arguments"])
+    if ctx.arguments is Some(args) {
+      let vs : MapJ = Map([])
+      for k, v in args {
+        vs[k] = js(v)
       }
-      context_fields.set("arguments", Json::object(values))
+      cf["arguments"] = jo(vs)
     }
-    fields.set("context", Json::object(context_fields))
+    f["context"] = jo(cf)
   }
-  wire_put_meta(fields, self.meta)
-  Json::object(fields)
+  w_pmeta(f, s.meta)
+  jo(f)
 }
 
 ///|
-/// Complete wire result, including open completion fields and result metadata.
-/// `total` keeps the exact integer literal (pinned schema: `integer`); a
-/// Double total cannot represent the count losslessly.
 #derive(Eq, Debug)
 pub(all) struct CompletionResult {
-  values : Array[String]
+  values : ArrS
   total : JsonInteger?
   has_more : Bool?
-  completion_extensions : Map[String, Json]
+  completion_extensions : MapJ
   metadata : ResultMetadata
 }
 
 ///|
 pub fn CompletionResult::new(
-  values : Array[String],
+  values : ArrS,
   total? : Int32,
   has_more? : Bool,
   metadata~ : ResultMetadata = ResultMetadata::empty(),
-) -> CompletionResult {
-  {
-    values,
-    total: total.map(JsonInteger::from_int),
-    has_more,
-    completion_extensions: Map([]),
-    metadata,
-  }
+) -> Self {
+  let total = total.map(JsonInteger::from_int)
+  let completion_extensions = Map([])
+  { values, total, has_more, completion_extensions, metadata, }
 }
 
 ///|
-pub fn CompletionResult::from_json(
-  value : Json,
-) -> CompletionResult raise MCPError {
-  let fields = wire_object(value)
-  let completion = wire_object(fields.get("completion").unwrap_or(Json::null()))
-  let values = wire_optional_strings(completion, "values").unwrap_or_else(() => {
-    raise InvalidParams("Missing completion values")
-  })
-  guard values.length() <= 100 else {
-    raise InvalidParams("Completion values must not exceed 100 items")
-  }
-  let total = if completion.contains("total") {
-    Some(wire_integer(completion, "total"))
-  } else {
-    None
-  }
-  {
-    values,
-    total,
-    has_more: wire_optional_bool(completion, "hasMore"),
-    completion_extensions: wire_extensions(completion, [
-      "values", "total", "hasMore",
-    ]),
-    metadata: ResultMetadata::from_json(value, body_fields=["completion"]),
-  }
+pub fn CompletionResult::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let c = w_obj(f.get("completion").unwrap_or(null))
+  let values = opt_p(w_ostrs(c, "values"), "Missing completion values")
+  req_p(values.length() <= 100, "Completion values must not exceed 100 items")
+  let (total, has_more) = (w_oint(c, "total"), w_obool(c, "hasMore"))
+  let completion_extensions = w_ext(c, ["values", "total", "hasMore"])
+  let metadata = ResultMetadata::from_json(v, body_fields=["completion"])
+  { values, total, has_more, completion_extensions, metadata, }
 }
 
 ///|
-pub impl ToJson for CompletionResult with fn to_json(self) {
-  let fields = self.metadata.to_fields()
-  let completion = wire_extensions(self.completion_extensions, [
-    "values", "total", "hasMore",
-  ])
-  completion.set("values", Json::array(self.values.map(Json::string)))
-  if self.total is Some(total) {
-    completion.set("total", total.to_json())
-  }
-  wire_put_bool(completion, "hasMore", self.has_more)
-  fields.set("completion", Json::object(completion))
-  Json::object(fields)
+pub fn CompletionResult::to_json(s : Self) -> Json {
+  let f = s.metadata.to_fields()
+  let c = w_ext(s.completion_extensions, ["values", "total", "hasMore"])
+  c.set("values", Json(s.values))
+  w_pjson(c, "total", s.total.map(JsonInteger::to_json))
+  w_pbool(c, "hasMore", s.has_more)
+  f["completion"] = jo(c)
+  jo(f)
 }
-
-///|
-pub extend CompletionReference with Eq::{equal, not_equal}
-
-///|
-pub extend CompletionReference with @moonbitlang/core/debug.Debug::{to_repr}
-
-///|
-pub extend CompletionReference with ToJson::{to_json}
-
-///|
-pub extend CompletionArgument with Eq::{equal, not_equal}
-
-///|
-pub extend CompletionArgument with @moonbitlang/core/debug.Debug::{to_repr}
-
-///|
-pub extend CompletionContext with Eq::{equal, not_equal}
-
-///|
-pub extend CompletionContext with @moonbitlang/core/debug.Debug::{to_repr}
-
-///|
-pub extend CompleteRequestParams with Eq::{equal, not_equal}
-
-///|
-pub extend CompleteRequestParams with @moonbitlang/core/debug.Debug::{to_repr}
-
-///|
-pub extend CompleteRequestParams with ToJson::{to_json}
-
-///|
-pub extend CompletionResult with Eq::{equal, not_equal}
-
-///|
-pub extend CompletionResult with @moonbitlang/core/debug.Debug::{to_repr}
-
-///|
-pub extend CompletionResult with ToJson::{to_json}

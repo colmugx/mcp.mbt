@@ -4,7 +4,7 @@ pub(all) struct SkillResource {
   uri : String
   digest : String
   size : JsonInteger
-  extra_fields : Map[String, Json]
+  extra_fields : MapJ
 }
 
 ///|
@@ -18,10 +18,10 @@ pub(all) enum SkillManifest {
 #derive(Debug, Eq)
 pub(all) struct Skill {
   uri : String
-  frontmatter : Map[String, Json]
+  frontmatter : MapJ
   resources : SkillManifest
-  meta : Map[String, Json]?
-  extra_fields : Map[String, Json]
+  meta : MapJ?
+  extra_fields : MapJ
 }
 
 ///|
@@ -40,270 +40,174 @@ pub(all) struct GetSkillResult {
 }
 
 ///|
-pub fn SkillResource::from_json(value : Json) -> SkillResource raise MCPError {
-  let fields = wire_object(value)
-  let uri = wire_string(fields, "uri")
-  let digest = wire_string(fields, "digest")
-  let size = wire_integer(fields, "size")
-  guard digest =~ re"^sha256:[0-9a-f]{64}$" && size.is_nonnegative() else {
-    raise InvalidParams("Invalid skill resource digest or size")
-  }
-  {
-    uri,
-    digest,
-    size,
-    extra_fields: wire_extensions(fields, ["uri", "digest", "size"]),
-  }
+pub fn SkillResource::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let uri = w_str(f, "uri")
+  let digest = w_str(f, "digest")
+  let size = w_int(f, "size")
+  req_p(
+    digest =~ re"^sha256:[0-9a-f]{64}$" && size.is_nonnegative(),
+    "Invalid skill resource digest or size",
+  )
+  { uri, digest, size, extra_fields: w_ext(f, ["uri", "digest", "size"]), }
 }
 
 ///|
-pub impl ToJson for SkillResource with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, ["uri", "digest", "size"])
-  fields.set("uri", Json::string(self.uri))
-  fields.set("digest", Json::string(self.digest))
-  fields.set("size", self.size.to_json())
-  Json::object(fields)
+pub impl ToJson for SkillResource with fn to_json(s) {
+  let f = w_ext(s.extra_fields, ["uri", "digest", "size"])
+  p2(f, "uri", js(s.uri), "digest", js(s.digest))
+  f.set("size", s.size.to_json())
+  jo(f)
 }
 
 ///|
-pub fn Skill::from_json(value : Json) -> Skill raise MCPError {
-  let fields = wire_object(value)
-  let uri = wire_string(fields, "uri")
-  guard fields.get("frontmatter") is Some(Object(frontmatter)) else {
-    raise InvalidParams("Missing skill frontmatter")
-  }
-  let name = wire_string(frontmatter, "name")
-  let description = wire_string(frontmatter, "description")
-  guard name.length() <= 64 &&
+pub fn Skill::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let uri = w_str(f, "uri")
+  let frontmatter = opt_p(w_oobj(f, "frontmatter"), "Missing skill frontmatter")
+  let name = w_str(frontmatter, "name")
+  let desc = w_str(frontmatter, "description")
+  req_p(
+    name.length() <= 64 &&
     name =~ re"^[a-z0-9]+(-[a-z0-9]+)*$" &&
-    description.length() > 0 &&
-    description.length() <= 1024 &&
-    uri.has_suffix("/" + name + "/SKILL.md") else {
-    raise InvalidParams("Invalid skill name, description or URI")
-  }
-  let resources = match fields.get("resources") {
+    desc.length() > 0 &&
+    desc.length() <= 1024 &&
+    uri.has_suffix("/" + name + "/SKILL.md"),
+    "Invalid skill name, description or URI",
+  )
+  let resources = match f.get("resources") {
     Some(String("dynamic")) => SkillManifest::Dynamic
-    Some(Array(values)) => {
-      let entries = values.map(SkillResource::from_json)
-      let seen : Map[String, Unit] = Map([])
+    Some(Array(vs)) => {
+      let entries = vs.map(SkillResource::from_json)
+      let seen = Map([])
       let root = uri[:uri.length() - 8].to_owned()
-      for entry in entries {
-        if seen.contains(entry.uri) || !entry.uri.has_prefix(root) {
-          raise InvalidParams("Duplicate or out-of-scope skill resource")
-        }
-        let relative = entry.uri[root.length():].to_owned()
-        guard relative != "" &&
-          !(relative =~ re"(^|.*/)[.]{1,2}(/.*|$)") &&
-          !(relative =~ re"[\\?#]") &&
-          !relative.has_prefix("/") &&
-          !relative.has_suffix("/") &&
-          !relative.contains("//") else {
-          raise InvalidParams("Unsafe skill resource URI")
-        }
-        seen.set(entry.uri, ())
+      for e in entries {
+        req_p(
+          !seen.contains(e.uri) && e.uri.has_prefix(root),
+          "Duplicate or out-of-scope skill resource",
+        )
+        let rel = e.uri[root.length():].to_owned()
+        req_p(
+          rel != "" &&
+          !(rel =~ re"(^|.*/)[.]{1,2}(/.*|$)") &&
+          !(rel =~ re"[\?#]") &&
+          !rel.has_prefix("/") &&
+          !rel.has_suffix("/") &&
+          !rel.contains("//"),
+          "Unsafe skill resource URI",
+        )
+        seen[e.uri] = ()
       }
-      guard seen.contains(uri) else {
-        raise InvalidParams("Skill manifest must include SKILL.md")
-      }
+      req_p(seen.contains(uri), "Skill manifest must include SKILL.md")
       SkillManifest::Static(entries)
     }
     _ => raise InvalidParams("Invalid skill manifest")
   }
-  {
-    uri,
-    frontmatter: frontmatter.copy(),
-    resources,
-    meta: wire_optional_object(fields, "_meta"),
-    extra_fields: wire_extensions(fields, [
-      "uri", "frontmatter", "resources", "_meta",
-    ]),
-  }
+  let meta = w_oobj(f, "_meta")
+  let extra_fields = w_ext(f, ["uri", "frontmatter", "resources", "_meta"])
+  { uri, frontmatter, resources, meta, extra_fields, }
 }
 
 ///|
-pub impl ToJson for Skill with fn to_json(self) {
-  let fields = wire_extensions(self.extra_fields, [
-    "uri", "frontmatter", "resources", "_meta",
-  ])
-  fields.set("uri", Json::string(self.uri))
-  fields.set("frontmatter", Json::object(self.frontmatter.copy()))
-  fields.set(
-    "resources",
-    match self.resources {
-      Static(entries) => Json::array(entries.map(SkillResource::to_json))
-      Dynamic => Json::string("dynamic")
-    },
+pub fn Skill::to_json(s : Self) -> Json {
+  let f = w_ext(s.extra_fields, ["uri", "frontmatter", "resources", "_meta"])
+  let rj : Json = if s.resources is Static(es) { Json(es) } else { "dynamic" }
+  p2(f, "uri", js(s.uri), "frontmatter", jo(s.frontmatter.copy()))
+  f.set("resources", rj)
+  w_pmeta(f, s.meta)
+  jo(f)
+}
+
+///|
+fn skill_rmeta(v : Json, bf : ArrS) -> ResultMetadata raise Err {
+  let m = ResultMetadata::from_json(v, body_fields=bf)
+  req_p(
+    m.result_type == Some("complete") &&
+    m.ttl_ms is Some(_) &&
+    m.cache_scope is Some(_),
+    "Invalid skill result metadata",
   )
-  wire_put_meta(fields, self.meta)
-  Json::object(fields)
+  m
 }
 
 ///|
-fn skill_result_metadata(
-  value : Json,
-  body_fields : Array[String],
-) -> ResultMetadata raise MCPError {
-  let metadata = ResultMetadata::from_json(value, body_fields~)
-  guard metadata.result_type == Some("complete") &&
-    metadata.ttl_ms is Some(_) &&
-    metadata.cache_scope is Some(_) else {
-    raise InvalidParams("Skill result requires complete, ttlMs and cacheScope")
-  }
-  metadata
+pub fn ListSkillsResult::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let skills = w_arr(f, "skills", Skill::from_json)
+  let next_cursor = w_ostr(f, "nextCursor")
+  { skills, next_cursor, metadata: skill_rmeta(v, ["skills", "nextCursor"]), }
 }
 
 ///|
-pub fn ListSkillsResult::from_json(
-  value : Json,
-) -> ListSkillsResult raise MCPError {
-  let fields = wire_object(value)
-  guard fields.get("skills") is Some(Array(skills)) else {
-    raise InvalidParams("Missing skills array")
-  }
-  {
-    skills: skills.map(Skill::from_json),
-    next_cursor: wire_optional_string(fields, "nextCursor"),
-    metadata: skill_result_metadata(value, ["skills", "nextCursor"]),
-  }
+pub fn GetSkillResult::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let skill = Skill::from_json(opt_p(f.get("skill"), "Missing skill entry"))
+  { skill, metadata: skill_rmeta(v, ["skill"]), }
 }
 
 ///|
-pub fn GetSkillResult::from_json(value : Json) -> GetSkillResult raise MCPError {
-  let fields = wire_object(value)
-  guard fields.get("skill") is Some(skill) else {
-    raise InvalidParams("Missing skill entry")
-  }
-  {
-    skill: Skill::from_json(skill),
-    metadata: skill_result_metadata(value, ["skill"]),
-  }
-}
-
-///|
-pub extend SkillResource with ToJson::{to_json}
-
-///|
-pub extend Skill with ToJson::{to_json}
-
-///|
-pub extend SkillResource with Eq::{equal, not_equal}
-
-///|
-pub extend SkillManifest with Eq::{equal, not_equal}
-
-///|
-pub extend Skill with Eq::{equal, not_equal}
-
-///|
-pub extend ListSkillsResult with Eq::{equal, not_equal}
-
-///|
-pub extend GetSkillResult with Eq::{equal, not_equal}
-
-///|
-pub extend SkillResource with Debug::{to_repr}
-
-///|
-pub extend SkillManifest with Debug::{to_repr}
-
-///|
-pub extend Skill with Debug::{to_repr}
-
-///|
-pub extend ListSkillsResult with Debug::{to_repr}
-
-///|
-pub extend GetSkillResult with Debug::{to_repr}
-
-///|
-/// Construct a manifest entry from the same bytes that resources/read serves.
-pub fn SkillResource::from_bytes(uri : String, bytes : Bytes) -> SkillResource {
+pub fn SkillResource::from_bytes(uri : String, bytes : Bytes) -> Self {
   {
     uri,
     digest: "sha256:" + @mooncry.bytes_to_hex(@mooncry.sha256(bytes)),
     size: JsonInteger::from_int(bytes.length()),
-    extra_fields: Map([]),
+    extra_fields: {},
   }
 }
 
 ///|
-/// Verify a single resource read against this manifest entry.
-/// A matching digest establishes consistency, not trust in the origin.
-pub fn SkillResource::verify(
-  self : SkillResource,
-  content : ResourceContents,
-) -> Bytes raise MCPError {
-  guard content.uri == self.uri else {
-    raise InvalidParams("Skill resource URI mismatch")
-  }
-  let bytes = match content.data {
-    Text(text) => {
-      guard !content.extensions.contains("blob") else {
-        raise InvalidParams("Ambiguous skill resource content")
-      }
-      @utf8.encode(text)
+pub fn SkillResource::verify(s : Self, c : ResourceContents) -> Bytes raise Err {
+  req_p(c.uri == s.uri, "Skill resource URI mismatch")
+  let bytes = match c.data {
+    Text(t) => {
+      req_p(!c.extensions.contains("blob"), "Ambiguous skill resource content")
+      @utf8.encode(t)
     }
-    Blob(blob) =>
-      @base64.std_decode2bytes(blob) catch {
+    Blob(b) =>
+      @base64.std_decode2bytes(b) catch {
         _ => raise InvalidParams("Invalid base64 skill resource")
       }
   }
-  guard self.size == JsonInteger::from_int(bytes.length()) else {
-    raise InvalidParams("Skill resource size mismatch: " + self.uri)
-  }
-  guard self.digest == "sha256:" + @mooncry.bytes_to_hex(@mooncry.sha256(bytes)) else {
-    raise InvalidParams("Skill resource digest mismatch: " + self.uri)
-  }
+  req_p(
+    s.size == JsonInteger::from_int(bytes.length()),
+    "Skill resource size mismatch: " + s.uri,
+  )
+  req_p(
+    s.digest == "sha256:" + @mooncry.bytes_to_hex(@mooncry.sha256(bytes)),
+    "Skill resource digest mismatch: " + s.uri,
+  )
   bytes
 }
 
 ///|
-/// Resolve a URI against the held manifest, never against a fresh listing.
-pub fn Skill::resource(
-  self : Skill,
-  uri : String,
-) -> SkillResource raise MCPError {
-  match self.resources {
-    Dynamic => raise InvalidParams("Dynamic skill has no verifiable manifest")
-    Static(entries) => {
-      for entry in entries {
-        if entry.uri == uri {
-          return entry
-        }
-      }
-      raise InvalidParams("Unlisted skill resource: " + uri)
-    }
-  }
-}
-
-///|
-/// Bound a static skill before any file reads.
-pub fn Skill::check_limits(self : Skill) -> Unit raise MCPError {
-  guard self.resources is Static(entries) else {
+pub fn Skill::resource(s : Self, uri : String) -> SkillResource raise Err {
+  guard s.resources is Static(es) else {
     raise InvalidParams("Dynamic skill has no verifiable manifest")
   }
-  guard entries.length() <= 512 else {
-    raise InvalidParams("Skill exceeds 512 files")
+  for e in es {
+    let _ = if e.uri == uri { return e }
   }
-  let mut remaining = 16777216
-  for entry in entries {
-    guard entry.size.as_int() is Some(size) && size >= 0 && size <= remaining else {
+  raise InvalidParams("Unlisted skill resource: " + uri)
+}
+
+///|
+pub fn Skill::check_limits(s : Self) -> Unit raise Err {
+  guard s.resources is Static(es) else {
+    raise InvalidParams("Dynamic skill has no verifiable manifest")
+  }
+  req_p(es.length() <= 512, "Skill exceeds 512 files")
+  let mut rem = 16777216
+  for e in es {
+    guard e.size.as_int() is Some(sz) && sz >= 0 && sz <= rem else {
       raise InvalidParams("Skill exceeds 16 MiB")
     }
-    remaining = remaining - size
+    rem -= sz
   }
 }
 
 ///|
-/// Validate already-parsed YAML against the exact frontmatter in the held entry.
-/// Parsing is delegated to the host; no reduced YAML grammar is substituted.
-pub fn Skill::verify_frontmatter(
-  self : Skill,
-  frontmatter : Json,
-) -> Unit raise MCPError {
-  guard frontmatter == Json::object(self.frontmatter) else {
-    raise InvalidParams("Skill frontmatter mismatch")
-  }
+pub fn Skill::verify_frontmatter(s : Self, fm : Json) -> Unit raise Err {
+  req_p(fm == jo(s.frontmatter), "Skill frontmatter mismatch")
 }
 
 ///|
@@ -315,37 +219,21 @@ pub(all) struct ReadResourceDirectoryResult {
 }
 
 ///|
-pub fn ReadResourceDirectoryResult::from_json(
-  value : Json,
-) -> ReadResourceDirectoryResult raise MCPError {
-  let fields = wire_object(value)
-  guard fields.get("resources") is Some(Array(resources)) else {
-    raise InvalidParams("Missing directory resources array")
-  }
+pub fn ReadResourceDirectoryResult::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let resources = w_arr(f, "resources", ResourceDefinition::from_json)
   {
-    resources: resources.map(ResourceDefinition::from_json),
-    next_cursor: wire_optional_string(fields, "nextCursor"),
-    metadata: skill_result_metadata(value, ["resources", "nextCursor"]),
+    resources,
+    next_cursor: w_ostr(f, "nextCursor"),
+    metadata: skill_rmeta(v, ["resources", "nextCursor"]),
   }
 }
 
 ///|
-pub impl ToJson for ReadResourceDirectoryResult with fn to_json(self) {
-  let fields = self.metadata.to_fields()
-  fields.set(
-    "resources",
-    Json::array(self.resources.map(ResourceDefinition::to_json)),
-  )
-  fields.remove("nextCursor")
-  wire_put_string(fields, "nextCursor", self.next_cursor)
-  Json::object(fields)
+pub fn ReadResourceDirectoryResult::to_json(s : Self) -> Json {
+  let f = s.metadata.to_fields()
+  f.set("resources", Json(s.resources))
+  f.remove("nextCursor")
+  w_pstr(f, "nextCursor", s.next_cursor)
+  jo(f)
 }
-
-///|
-pub extend ReadResourceDirectoryResult with ToJson::{to_json}
-
-///|
-pub extend ReadResourceDirectoryResult with Eq::{equal, not_equal}
-
-///|
-pub extend ReadResourceDirectoryResult with Debug::{to_repr}

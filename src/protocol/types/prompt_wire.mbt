@@ -4,34 +4,28 @@ pub fn PromptArgument::new(
   title? : String,
   description? : String,
   required? : Bool,
-) -> PromptArgument {
-  { name, title, description, required, extensions: Map([]), }
+) -> Self {
+  { name, title, description, required, extensions: {}, }
 }
 
 ///|
-pub fn PromptArgument::from_json(value : Json) -> PromptArgument raise MCPError {
-  let fields = wire_object(value)
-  {
-    name: wire_string(fields, "name"),
-    title: wire_optional_string(fields, "title"),
-    description: wire_optional_string(fields, "description"),
-    required: wire_optional_bool(fields, "required"),
-    extensions: wire_extensions(fields, [
-      "name", "title", "description", "required",
-    ]),
-  }
+pub fn PromptArgument::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let name = w_str(f, "name")
+  let title = w_ostr(f, "title")
+  let description = w_ostr(f, "description")
+  let required = w_obool(f, "required")
+  let extensions = w_ext(f, ["name", "title", "description", "required"])
+  { name, title, description, required, extensions, }
 }
 
 ///|
-pub impl ToJson for PromptArgument with fn to_json(self) {
-  let fields = wire_extensions(self.extensions, [
-    "name", "title", "description", "required",
-  ])
-  fields.set("name", Json::string(self.name))
-  wire_put_string(fields, "title", self.title)
-  wire_put_string(fields, "description", self.description)
-  wire_put_bool(fields, "required", self.required)
-  Json::object(fields)
+pub impl ToJson for PromptArgument with fn to_json(s) {
+  let f = w_ext(s.extensions, ["name", "title", "description", "required"])
+  f.set("name", js(s.name))
+  ps2(f, "title", s.title, "description", s.description)
+  w_pbool(f, "required", s.required)
+  jo(f)
 }
 
 ///|
@@ -42,8 +36,8 @@ pub(all) struct PromptDefinition {
   description : String?
   arguments : Array[PromptArgument]?
   icons : Array[Icon]?
-  meta : Map[String, Json]?
-  extensions : Map[String, Json]
+  meta : MapJ?
+  extensions : MapJ
 }
 
 ///|
@@ -53,87 +47,68 @@ pub fn PromptDefinition::new(
   description? : String,
   arguments? : Array[PromptArgument],
   icons? : Array[Icon],
-  meta? : Map[String, Json],
-) -> PromptDefinition {
-  { name, title, description, arguments, icons, meta, extensions: Map([]), }
+  meta? : MapJ,
+) -> Self {
+  { name, title, description, arguments, icons, meta, extensions: {}, }
 }
 
 ///|
-pub fn PromptDefinition::from_json(
-  value : Json,
-) -> PromptDefinition raise MCPError {
-  let fields = wire_object(value)
+let pdef_k : ArrS = [
+  "name", "title", "description", "arguments", "icons", "_meta",
+]
+
+///|
+pub fn PromptDefinition::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let name = w_str(f, "name")
+  let title = w_ostr(f, "title")
+  let description = w_ostr(f, "description")
+  let arguments = w_oarr(f, "arguments", PromptArgument::from_json)
+  let icons = w_oarr(f, "icons", Icon::from_json)
+  let (meta, extensions) = (w_oobj(f, "_meta"), w_ext(f, pdef_k))
+  { name, title, description, arguments, icons, meta, extensions, }
+}
+
+///|
+pub fn PromptDefinition::to_json(s : Self) -> Json {
+  let f = w_ext(s.extensions, pdef_k)
+  f.set("name", js(s.name))
+  ps2(f, "title", s.title, "description", s.description)
+  w_put(f, "arguments", s.arguments)
+  w_put(f, "icons", s.icons)
+  w_pmeta(f, s.meta)
+  jo(f)
+}
+
+///|
+pub fn PromptMessage::new(role : Role, content : ContentBlock) -> Self {
   {
-    name: wire_string(fields, "name"),
-    title: wire_optional_string(fields, "title"),
-    description: wire_optional_string(fields, "description"),
-    arguments: match fields.get("arguments") {
-      Some(Array(values)) => Some(values.map(PromptArgument::from_json))
-      None => None
-      _ => raise InvalidParams("Invalid prompt arguments array")
+    role: if role is User {
+      "user"
+    } else {
+      "assistant"
     },
-    icons: match fields.get("icons") {
-      Some(Array(values)) => Some(values.map(Icon::from_json))
-      None => None
-      _ => raise InvalidParams("Invalid prompt icons array")
-    },
-    meta: wire_optional_object(fields, "_meta"),
-    extensions: wire_extensions(fields, [
-      "name", "title", "description", "arguments", "icons", "_meta",
-    ]),
+    content,
+    extensions: {},
   }
 }
 
 ///|
-pub impl ToJson for PromptDefinition with fn to_json(self) {
-  let fields = wire_extensions(self.extensions, [
-    "name", "title", "description", "arguments", "icons", "_meta",
-  ])
-  fields.set("name", Json::string(self.name))
-  wire_put_string(fields, "title", self.title)
-  wire_put_string(fields, "description", self.description)
-  match self.arguments {
-    Some(values) =>
-      fields.set("arguments", Json::array(values.map(PromptArgument::to_json)))
-    None => ()
-  }
-  match self.icons {
-    Some(values) => fields.set("icons", Json::array(values.map(Icon::to_json)))
-    None => ()
-  }
-  wire_put_meta(fields, self.meta)
-  Json::object(fields)
+pub fn PromptMessage::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let role = w_str(f, "role")
+  req_p(role == "user" || role == "assistant", "Invalid prompt message role")
+  let content = ContentBlock::from_json(
+    opt_p(f.get("content"), "Missing prompt message content"),
+  )
+  { role, content, extensions: w_ext(f, ["role", "content"]), }
 }
 
 ///|
-pub fn PromptMessage::new(role : Role, content : ContentBlock) -> PromptMessage {
-  let role = match role {
-    User => "user"
-    Assistant => "assistant"
-  }
-  { role, content, extensions: Map([]), }
-}
-
-///|
-pub fn PromptMessage::from_json(value : Json) -> PromptMessage raise MCPError {
-  let fields = wire_object(value)
-  let role = wire_string(fields, "role")
-  guard role == "user" || role == "assistant" else {
-    raise InvalidParams("Invalid prompt message role")
-  }
-  let content = match fields.get("content") {
-    Some(value) => ContentBlock::from_json(value)
-    None => raise InvalidParams("Missing prompt message content")
-  }
-  { role, content, extensions: wire_extensions(fields, ["role", "content"]), }
-}
-
-///|
-pub impl ToJson for PromptMessage with fn to_json(self) {
-  let fields = wire_extensions(self.extensions, ["role", "content"])
-  fields.set("role", Json::string(self.role))
-  fields.set("content", self.content.to_json())
-  Json::object(fields)
+pub impl ToJson for PromptMessage with fn to_json(s) {
+  let f = w_ext(s.extensions, ["role", "content"])
+  p2(f, "role", js(s.role), "content", Json(s.content))
+  jo(f)
 }
 
 ///|
@@ -141,52 +116,28 @@ pub fn GetPromptResult::new(
   messages : Array[PromptMessage],
   description? : String,
   metadata~ : ResultMetadata = ResultMetadata::empty(),
-) -> GetPromptResult {
+) -> Self {
   { messages, description, metadata, }
 }
 
 ///|
-pub fn GetPromptResult::from_json(
-  value : Json,
-) -> GetPromptResult raise MCPError {
-  let fields = wire_object(value)
-  let messages = match fields.get("messages") {
-    Some(Array(values)) => values.map(PromptMessage::from_json)
-    _ => raise InvalidParams("Missing or invalid prompt messages array")
-  }
+pub fn GetPromptResult::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let messages = w_arr(f, "messages", PromptMessage::from_json)
+  let description = w_ostr(f, "description")
   {
     messages,
-    description: wire_optional_string(fields, "description"),
-    metadata: ResultMetadata::from_json(value, body_fields=[
+    description,
+    metadata: ResultMetadata::from_json(v, body_fields=[
       "description", "messages",
     ]),
   }
 }
 
 ///|
-pub impl ToJson for GetPromptResult with fn to_json(self) {
-  let fields = wire_extensions(self.metadata.to_fields(), [
-    "description", "messages",
-  ])
-  fields.set("messages", Json::array(self.messages.map(PromptMessage::to_json)))
-  wire_put_string(fields, "description", self.description)
-  Json::object(fields)
+pub fn GetPromptResult::to_json(s : Self) -> Json {
+  let f = w_ext(s.metadata.to_fields(), ["description", "messages"])
+  f.set("messages", Json(s.messages))
+  w_pstr(f, "description", s.description)
+  jo(f)
 }
-
-///|
-pub extend PromptArgument with ToJson::{to_json}
-
-///|
-pub extend PromptDefinition with Eq::{equal, not_equal}
-
-///|
-pub extend PromptDefinition with Debug::{to_repr}
-
-///|
-pub extend PromptDefinition with ToJson::{to_json}
-
-///|
-pub extend PromptMessage with ToJson::{to_json}
-
-///|
-pub extend GetPromptResult with ToJson::{to_json}

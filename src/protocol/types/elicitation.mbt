@@ -7,23 +7,18 @@ pub(all) enum ElicitationAction {
 }
 
 ///|
-/// Elicitation form values. Numeric content keeps its wire literal through
-/// `ExactNumber`, mirroring `ProgressToken`; `Number` remains a convenience
-/// constructor for programmatic values.
 #derive(Debug)
 pub(all) enum ElicitationValue {
   String(String)
   Number(Double)
   ExactNumber(JsonNumber)
   Boolean(Bool)
-  Strings(Array[String])
+  Strings(ArrS)
 }
 
 ///|
-pub fn ElicitationAction::from_json(
-  value : Json,
-) -> ElicitationAction raise MCPError {
-  match value {
+pub fn ElicitationAction::from_json(v : Json) -> Self raise Err {
+  match v {
     String("accept") => Accept
     String("decline") => Decline
     String("cancel") => Cancel
@@ -32,69 +27,53 @@ pub fn ElicitationAction::from_json(
 }
 
 ///|
-pub impl ToJson for ElicitationAction with fn to_json(self) {
-  Json::string(
-    match self {
-      Accept => "accept"
-      Decline => "decline"
-      Cancel => "cancel"
+pub impl ToJson for ElicitationAction with fn to_json(s) {
+  js(
+    if s is Accept {
+      "accept"
+    } else if s is Decline {
+      "decline"
+    } else {
+      "cancel"
     },
   )
 }
 
 ///|
-pub fn ElicitationValue::from_json(
-  value : Json,
-) -> ElicitationValue raise MCPError {
-  match value {
-    String(value) => ElicitationValue::String(value)
-    Number(_, ..) => ElicitationValue::ExactNumber(JsonNumber::from_json(value))
+pub fn ElicitationValue::from_json(v : Json) -> Self raise Err {
+  match v {
+    String(s) => ElicitationValue::String(s)
+    Number(_, ..) => ElicitationValue::ExactNumber(JsonNumber::from_json(v))
     True => ElicitationValue::Boolean(true)
     False => ElicitationValue::Boolean(false)
-    Array(values) =>
-      ElicitationValue::Strings(
-        values.map(value => {
-          match value {
-            String(value) => value
-            _ => raise InvalidParams("Elicitation arrays must contain strings")
-          }
-        }),
-      )
-    _ =>
-      raise InvalidParams(
-        "Elicitation content values must be strings, finite numbers, booleans or string arrays",
-      )
+    Array(vs) => ElicitationValue::Strings(vs.map(x => w_str({ "s": x }, "s")))
+    _ => raise InvalidParams("Invalid elicitation content value")
   }
 }
 
 ///|
-pub impl ToJson for ElicitationValue with fn to_json(self) {
-  match self {
-    String(value) => Json::string(value)
-    Number(value) => Json::number(value)
-    ExactNumber(value) => value.to_json()
-    Boolean(value) => Json::boolean(value)
-    Strings(values) => Json(values)
+pub fn ElicitationValue::to_json(s : Self) -> Json {
+  match s {
+    String(v) => js(v)
+    Number(v) => Json::number(v)
+    ExactNumber(v) => v.to_json()
+    Boolean(v) => Json::boolean(v)
+    Strings(vs) => Json(vs)
   }
 }
 
 ///|
-pub impl Eq for ElicitationValue with fn equal(self, other) {
-  match (self, other) {
-    (String(left), String(right)) => left == right
-    (Boolean(left), Boolean(right)) => left == right
-    (Strings(left), Strings(right)) => left == right
+pub impl Eq for ElicitationValue with fn equal(s, o) {
+  match (s, o) {
+    (String(a), String(b)) => a == b
+    (Boolean(a), Boolean(b)) => a == b
+    (Strings(a), Strings(b)) => a == b
     (Number(_), _) | (_, Number(_)) => {
-      // Convenience doubles compare by exact numeric identity.
-      let left = JsonNumber::from_json(self.to_json()) catch {
-        _ => return false
-      }
-      let right = JsonNumber::from_json(other.to_json()) catch {
-        _ => return false
-      }
-      left == right
+      let l = JsonNumber::from_json(s.to_json()) catch { _ => return false }
+      let r = JsonNumber::from_json(o.to_json()) catch { _ => return false }
+      l == r
     }
-    (ExactNumber(left), ExactNumber(right)) => left == right
+    (ExactNumber(a), ExactNumber(b)) => a == b
     _ => false
   }
 }
@@ -104,9 +83,9 @@ pub fn ElicitationRequest::form(
   message : String,
   requested_schema : Json,
   explicit_mode~ : Bool = false,
-  meta? : Map[String, Json],
-) -> ElicitationRequest {
-  Form(message, requested_schema~, explicit_mode~, meta~, extensions=Map([]))
+  meta? : MapJ,
+) -> Self {
+  Form(message, requested_schema~, explicit_mode~, meta~, extensions={})
 }
 
 ///|
@@ -114,52 +93,48 @@ pub fn ElicitationRequest::url(
   message : String,
   url : String,
   elicitation_id? : String,
-  meta? : Map[String, Json],
-) -> ElicitationRequest {
-  Url(message, url~, elicitation_id~, meta~, extensions=Map([]))
+  meta? : MapJ,
+) -> Self {
+  Url(message, url~, elicitation_id~, meta~, extensions={})
 }
 
 ///|
-pub fn ElicitationRequest::from_json(
-  value : Json,
-) -> ElicitationRequest raise MCPError {
-  let fields = wire_object(value)
-  let message = wire_string(fields, "message")
-  let meta = wire_optional_object(fields, "_meta")
-  match fields.get("mode") {
+pub fn ElicitationRequest::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let (msg, meta) = (w_str(f, "message"), w_oobj(f, "_meta"))
+  match f.get("mode") {
     None | Some(String("form")) => {
-      let requested_schema = match fields.get("requestedSchema") {
-        Some(Object(schema)) if schema.get("type") is Some(String("object")) =>
-          Json::object(schema.copy())
-        _ =>
-          raise InvalidParams(
-            "Elicitation form requestedSchema must have an object root",
-          )
+      guard f.get("requestedSchema") is Some(Object(sc)) &&
+        sc.get("type") is Some(String("object")) else {
+        raise InvalidParams(
+          "Elicitation form requestedSchema must have an object root",
+        )
       }
+      let requested_schema = jo(sc.copy())
       check_elicitation_schema(requested_schema)
       Form(
-        message,
+        msg,
         requested_schema~,
-        explicit_mode=fields.contains("mode"),
+        explicit_mode=f.contains("mode"),
         meta~,
-        extensions=wire_extensions(fields, [
-          "message", "requestedSchema", "mode", "_meta",
-        ]),
+        extensions=w_ext(f, ["message", "requestedSchema", "mode", "_meta"]),
       )
     }
     Some(String("url")) => {
-      let url = wire_string(fields, "url")
-      if !valid_elicitation_url(url) {
-        raise InvalidParams("Elicitation URL must be a valid absolute URL")
-      }
+      let url = w_str(f, "url")
+      req_p(
+        valid_elicitation_url(url),
+        "Elicitation URL must be a valid absolute URL",
+      )
+      let extensions = w_ext(f, [
+        "message", "mode", "url", "elicitationId", "_meta",
+      ])
       Url(
-        message,
+        msg,
         url~,
-        elicitation_id=wire_optional_string(fields, "elicitationId"),
+        elicitation_id=w_ostr(f, "elicitationId"),
         meta~,
-        extensions=wire_extensions(fields, [
-          "message", "mode", "url", "elicitationId", "_meta",
-        ]),
+        extensions~,
       )
     }
     _ => raise InvalidParams("Elicitation mode must be form or url")
@@ -167,30 +142,22 @@ pub fn ElicitationRequest::from_json(
 }
 
 ///|
-pub impl ToJson for ElicitationRequest with fn to_json(self) {
-  match self {
-    Form(message, requested_schema~, explicit_mode~, meta~, extensions~) => {
-      let fields = wire_extensions(extensions, [
-        "message", "requestedSchema", "mode", "_meta",
-      ])
-      fields.set("message", Json::string(message))
-      fields.set("requestedSchema", requested_schema)
-      if explicit_mode {
-        fields.set("mode", Json::string("form"))
-      }
-      wire_put_meta(fields, meta)
-      Json::object(fields)
+pub fn ElicitationRequest::to_json(s : Self) -> Json {
+  match s {
+    Form(msg, requested_schema~, explicit_mode~, meta~, extensions~) => {
+      let f = w_ext(extensions, ["message", "requestedSchema", "mode", "_meta"])
+      p2(f, "message", js(msg), "requestedSchema", requested_schema)
+      let _ = if explicit_mode { f["mode"] = "form" }
+      w_pmeta(f, meta)
+      jo(f)
     }
-    Url(message, url~, elicitation_id~, meta~, extensions~) => {
-      let fields = wire_extensions(extensions, [
+    Url(msg, url~, elicitation_id~, meta~, extensions~) => {
+      let f = w_ext(extensions, [
         "message", "mode", "url", "elicitationId", "_meta",
       ])
-      fields.set("message", Json::string(message))
-      fields.set("mode", Json::string("url"))
-      fields.set("url", Json::string(url))
-      wire_put_string(fields, "elicitationId", elicitation_id)
-      wire_put_meta(fields, meta)
-      Json::object(fields)
+      ignore((p2(f, "message", js(msg), "mode", "url"), f.set("url", js(url))))
+      ignore((w_pstr(f, "elicitationId", elicitation_id), w_pmeta(f, meta)))
+      jo(f)
     }
   }
 }
@@ -199,74 +166,39 @@ pub impl ToJson for ElicitationRequest with fn to_json(self) {
 pub fn ElicitationResult::new(
   action : ElicitationAction,
   content? : Map[String, ElicitationValue],
-) -> ElicitationResult {
-  { action, content, extensions: Map([]), }
+) -> Self {
+  { action, content, extensions: {}, }
 }
 
 ///|
-pub fn ElicitationResult::from_json(
-  value : Json,
-) -> ElicitationResult raise MCPError {
-  let fields = wire_object(value)
-  let action = match fields.get("action") {
-    Some(value) => ElicitationAction::from_json(value)
-    None => raise InvalidParams("Missing elicitation action")
-  }
-  let content = match fields.get("content") {
+pub fn ElicitationResult::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let action = ElicitationAction::from_json(
+    opt_p(f.get("action"), "Missing elicitation action"),
+  )
+  let content = match f.get("content") {
     None => None
-    Some(Object(values)) => {
-      let decoded : Map[String, ElicitationValue] = Map([])
-      for key, value in values {
-        decoded.set(key, ElicitationValue::from_json(value))
+    Some(cv) => {
+      let d : Map[String, ElicitationValue] = Map([])
+      for k, val in w_obj(cv) {
+        d[k] = ElicitationValue::from_json(val)
       }
-      Some(decoded)
+      Some(d)
     }
-    _ => raise InvalidParams("Elicitation content must be an object")
   }
-  {
-    action,
-    content,
-    extensions: wire_extensions(fields, ["action", "content"]),
-  }
+  { action, content, extensions: w_ext(f, ["action", "content"]), }
 }
 
 ///|
-pub impl ToJson for ElicitationResult with fn to_json(self) {
-  let fields = wire_extensions(self.extensions, ["action", "content"])
-  fields.set("action", self.action.to_json())
-  match self.content {
-    Some(content) => {
-      let values : Map[String, Json] = Map([])
-      for key, value in content {
-        values.set(key, value.to_json())
-      }
-      fields.set("content", Json::object(values))
+pub fn ElicitationResult::to_json(s : Self) -> Json {
+  let f = w_ext(s.extensions, ["action", "content"])
+  f["action"] = Json(s.action)
+  if s.content is Some(c) {
+    let vs : MapJ = Map([])
+    for k, v in c {
+      vs[k] = v.to_json()
     }
-    None => ()
+    f["content"] = jo(vs)
   }
-  Json::object(fields)
+  jo(f)
 }
-
-///|
-pub extend ElicitationAction with ToJson::{to_json}
-
-///|
-pub extend ElicitationAction with Eq::{equal, not_equal}
-
-///|
-pub extend ElicitationAction with @moonbitlang/core/debug.Debug::{to_repr}
-
-///|
-pub extend ElicitationValue with ToJson::{to_json}
-
-///|
-pub extend ElicitationValue with Eq::{equal, not_equal}
-
-///|
-pub extend ElicitationValue with @moonbitlang/core/debug.Debug::{to_repr}
-
-///|
-pub extend ElicitationRequest with ToJson::{to_json}
-
-///|
-pub extend ElicitationResult with ToJson::{to_json}

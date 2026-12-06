@@ -1,5 +1,4 @@
 ///|
-/// Opaque progress identifier. Numeric tokens are not coerced to strings or integers.
 #derive(Debug)
 pub(all) enum ProgressToken {
   String(String)
@@ -8,78 +7,60 @@ pub(all) enum ProgressToken {
 }
 
 ///|
-pub fn ProgressToken::from_json(value : Json) -> ProgressToken raise MCPError {
-  match value {
-    String(value) => ProgressToken::String(value)
-    Number(_, ..) => ProgressToken::ExactNumber(JsonNumber::from_json(value))
+pub fn ProgressToken::from_json(v : Json) -> Self raise Err {
+  match v {
+    String(s) => ProgressToken::String(s)
+    Number(_, ..) => ProgressToken::ExactNumber(JsonNumber::from_json(v))
     _ => raise InvalidParams("Progress token must be a string or number")
   }
 }
 
 ///|
-pub impl ToJson for ProgressToken with fn to_json(self) {
-  match self {
-    String(value) => Json::string(value)
-    Number(value) => Json::number(value)
-    ExactNumber(value) => value.to_json()
+pub fn ProgressToken::to_json(s : Self) -> Json {
+  match s {
+    String(v) => js(v)
+    Number(v) => Json::number(v)
+    ExactNumber(v) => v.to_json()
   }
 }
 
 ///|
-pub fn ProgressNotification::from_json(
-  value : Json,
-) -> ProgressNotification raise MCPError {
-  let fields = wire_object(value)
-  let token = match fields.get("progressToken") {
-    Some(value) => ProgressToken::from_json(value)
-    None => raise InvalidParams("Missing progressToken")
-  }
-  {
-    progress_token: token,
-    progress: wire_exact_number(fields, "progress"),
-    total: wire_optional_exact_number(fields, "total"),
-    message: wire_optional_string(fields, "message"),
-    extra_fields: wire_extensions(fields, [
-      "progressToken", "progress", "total", "message",
-    ]),
-  }
+pub fn ProgressNotification::from_json(v : Json) -> Self raise Err {
+  let f = w_obj(v)
+  let progress_token = ProgressToken::from_json(
+    opt_p(f.get("progressToken"), "Missing progressToken"),
+  )
+  let progress = w_num(f, "progress")
+  let total = w_onum(f, "total")
+  let message = w_ostr(f, "message")
+  let extra_fields = w_ext(f, ["progressToken", "progress", "total", "message"])
+  { progress_token, progress, total, message, extra_fields, }
 }
 
 ///|
-pub impl ToJson for ProgressNotification with fn to_json(self) {
-  let fields = self.extra_fields.copy()
-  fields.set("progressToken", self.progress_token.to_json())
-  fields.set("progress", self.progress.to_json())
-  wire_put_exact_number(fields, "total", self.total)
-  wire_put_string(fields, "message", self.message)
-  Json::object(fields)
+pub fn ProgressNotification::to_json(s : Self) -> Json {
+  let f = s.extra_fields.copy()
+  p2(
+    f,
+    "progressToken",
+    s.progress_token.to_json(),
+    "progress",
+    s.progress.to_json(),
+  )
+  w_pjson(f, "total", s.total.map(JsonNumber::to_json))
+  w_pstr(f, "message", s.message)
+  jo(f)
 }
 
 ///|
-pub extend ProgressToken with ToJson::{to_json}
-
-///|
-pub impl Eq for ProgressToken with fn equal(self, other) {
-  match (self, other) {
-    (String(left), String(right)) => left == right
+pub impl Eq for ProgressToken with fn equal(s, o) {
+  match (s, o) {
+    (String(a), String(b)) => a == b
     (String(_), _) | (_, String(_)) => false
     _ => {
-      let left = JsonNumber::from_json(self.to_json()) catch {
-        _ => return false
-      }
-      let right = JsonNumber::from_json(other.to_json()) catch {
-        _ => return false
-      }
-      left == right
+      let l = JsonNumber::from_json(s.to_json()) catch { _ => return false }
+      let r = JsonNumber::from_json(o.to_json()) catch { _ => return false }
+      l == r
     }
   }
 }
-
-///|
-pub extend ProgressToken with Eq::{equal, not_equal}
-
-///|
-pub extend ProgressToken with @moonbitlang/core/debug.Debug::{to_repr}
-
-///|
-pub extend ProgressNotification with ToJson::{to_json}
