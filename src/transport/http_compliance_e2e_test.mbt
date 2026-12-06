@@ -1,19 +1,4 @@
-///| Http_compliance I/O configuration tests — native/wasm only.
-/// On js, HttpTransport is an abort stub (see unimplemented_js.mbt), so these
-/// tests are gated by moon.pkg targets.
-/// (HttpTransport constructor tests live in transport_io_test.mbt.)
-
-///| =====================================================
-
-///| Request _meta Validation (real round trips)
-
 ///|
-/// =====================================================
-
-///|
-/// Block until a TCP connect to `addr` succeeds; connection-refused just
-/// means the HttpTransport server task has not bound its port yet. Distinct
-/// name from sse_flush_e2e_test's `wait_for_listen` (both compile on native).
 #cfg(target="native")
 async fn await_http_listen(
   addr : @socket.Addr,
@@ -38,10 +23,6 @@ async fn await_http_listen(
 }
 
 ///|
-/// A request POST missing the required `params._meta` fields is malformed:
-/// the server must answer HTTP 400 with an `Invalid params` (-32602)
-/// JSON-RPC error body echoing the request id, and must not surface the
-/// request to the application. A compliant POST still flows through.
 #cfg(target="native")
 async test "e2e/http: compliance: POST without required _meta gets 400 + -32602 with id" {
   let transport = @transport.HttpTransport::HttpTransport(
@@ -51,8 +32,6 @@ async test "e2e/http: compliance: POST without required _meta gets 400 + -32602 
   let client = @transport.HttpClientTransport::HttpClientTransport(
     "http://127.0.0.1:47351/mcp",
   )
-  // The client derives every required header from the body; only `_meta` is
-  // absent, so the header checks pass and the _meta gate is what fires.
   let missing_meta = "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"method\":\"ping\",\"params\":{}}"
   let with_meta = "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}"
   let final_response = "{\"jsonrpc\":\"2.0\",\"id\":42,\"result\":{\"ok\":true}}"
@@ -115,7 +94,6 @@ async test "e2e/http: compliance: POST without required _meta gets 400 + -32602 
       malformed
       is { "id"? : None, "error": { "code": Number(-32700, ..), .. }, .. },
     )
-    // Compliant POST: reaches the app and returns its response verbatim.
     group.spawn_bg(async fn() { client.send(with_meta) catch { _ => () } })
     match @async.with_timeout_opt(3000, async fn() { client.receive() }) {
       Some(Some(resp)) => @debug.assert_eq(resp, final_response)
@@ -126,9 +104,6 @@ async test "e2e/http: compliance: POST without required _meta gets 400 + -32602 
 }
 
 ///|
-/// Raw POST carrying an explicit `Origin` header (HttpClientTransport never
-/// sets one), returning `(status, body)` so the e2e below can probe the
-/// origin gate directly.
 #cfg(target="native")
 async fn origin_probe_post(
   url : String,
@@ -154,11 +129,6 @@ async fn origin_probe_post(
 }
 
 ///|
-/// Unauthenticated servers still validate Origin (spec
-/// basic/transports/streamable-http#security-endpoint): a cross-origin POST
-/// is rejected with 403 before reaching the application, while a loopback
-/// origin and a request without an Origin header (non-browser client) are
-/// processed normally.
 #cfg(target="native")
 async test "e2e/http: compliance: unauthenticated server rejects cross-origin POST with 403" {
   let transport = @transport.HttpTransport::HttpTransport(
@@ -171,9 +141,6 @@ async test "e2e/http: compliance: unauthenticated server rejects cross-origin PO
   let with_meta = "{\"jsonrpc\":\"2.0\",\"id\":51,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}"
   let final_response = "{\"jsonrpc\":\"2.0\",\"id\":51,\"result\":{\"ok\":true}}"
   @async.with_task_group(group => {
-    // Application side: serve the two requests that pass the origin gate
-    // (the loopback-origin POST and the no-Origin POST). The cross-origin
-    // POST must never surface here.
     group.spawn_bg(async fn() {
       for _ in 0..<2 {
         match transport.receive_request() {
@@ -188,7 +155,6 @@ async test "e2e/http: compliance: unauthenticated server rejects cross-origin PO
       }
     })
     await_http_listen(@socket.Addr::parse("127.0.0.1:47352"))
-    // Cross-origin browser request: 403, never reaches the application.
     let (evil_code, evil_body) = origin_probe_post(
       "http://127.0.0.1:47352/mcp",
       with_meta,
@@ -196,7 +162,6 @@ async test "e2e/http: compliance: unauthenticated server rejects cross-origin PO
     )
     @debug.assert_eq(evil_code, 403)
     assert_true(evil_body.contains("invalid_origin"))
-    // Loopback origin on an arbitrary port: default policy allows it.
     let (loop_code, loop_body) = origin_probe_post(
       "http://127.0.0.1:47352/mcp",
       with_meta,
@@ -204,7 +169,6 @@ async test "e2e/http: compliance: unauthenticated server rejects cross-origin PO
     )
     @debug.assert_eq(loop_code, 200)
     @debug.assert_eq(loop_body, final_response)
-    // No Origin header at all: non-browser client, normal processing.
     group.spawn_bg(async fn() { client.send(with_meta) catch { _ => () } })
     match @async.with_timeout_opt(3000, async fn() { client.receive() }) {
       Some(Some(resp)) => @debug.assert_eq(resp, final_response)
@@ -315,7 +279,6 @@ async test "e2e/http: decoded queue reuses parsed body and preserves authenticat
     port=47356,
     endpoint_path="/mcp",
   )
-  // Preserve the exact wire spelling of a JSON-RPC id beyond JS safe integers.
   let request = "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}"
   let response = "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"result\":{\"resultType\":\"complete\",\"tools\":[]}}"
   @async.with_timeout(5000, () => {
@@ -371,8 +334,7 @@ async test "e2e/http: queued error replies preserve status and exact wire body" 
           request,
           origin="http://localhost",
         )
-        assert_eq(status, expected_status)
-        assert_eq(body, reply)
+        ignore((assert_eq(status, expected_status), assert_eq(body, reply)))
       }
       server.cancel()
     })

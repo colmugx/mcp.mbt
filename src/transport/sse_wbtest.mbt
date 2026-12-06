@@ -1,7 +1,4 @@
 ///|
-/// Feed an `AsyncLexbuf` from a fixed list of chunks, simulating a chunked
-/// HTTP response body. Later chunks are returned on later refills; `None`
-/// after the last one.
 fn feed(parts : Array[String]) -> async () -> String? {
   let index = Ref(0)
   () => {
@@ -112,8 +109,6 @@ async test "read_sse_event events flow one per call until EOF" {
 }
 
 ///|
-/// Build a `SseEventReader` over a fixed chunk list, mirroring how `new`
-/// wires an `@http.Client` into the persistent lexbuf.
 fn reader_from_feed(parts : Array[String]) -> SseEventReader {
   let decode_failed = Ref(false)
   let buf = @lexbuf.AsyncLexbuf::from_fn(feed(parts))
@@ -122,10 +117,6 @@ fn reader_from_feed(parts : Array[String]) -> SseEventReader {
 
 ///|
 async test "SseEventReader keeps the reply after a same-chunk keepalive" {
-  // One HTTP chunk carrying an empty keepalive event followed by the real
-  // JSON-RPC reply: when the keepalive dispatches, the reply bytes are still
-  // buffered in the lexbuf and must survive into the next `next` call. A
-  // per-call lexbuf drops them and the second call sees EOF.
   let reader = reader_from_feed([
     "data: \nid: 0\nretry: 3000\n\ndata: {\"jsonrpc\":\"2.0\"}\n\n",
   ])
@@ -148,8 +139,6 @@ async test "SseEventReader keeps the reply after a same-chunk keepalive" {
 
 ///|
 async test "SseEventReader reads events split across chunks" {
-  // The keepalive and the reply in separate chunks — the pre-reader behavior
-  // — must keep working.
   let reader = reader_from_feed([
     "data: \nid: 0\nretry: 3000\n\n", "data: {\"jsonrpc\":\"2.0\"}\n\n",
   ])
@@ -165,9 +154,6 @@ async test "SseEventReader reads events split across chunks" {
 }
 
 ///|
-/// `@qc.check` predicates are synchronous, so the async scanner is driven
-/// over pre-generated samples instead. Payloads containing line terminators
-/// are excluded: they legitimately frame as multiple SSE lines.
 async test "prop: scan_sse_event recovers formatted payloads" {
   let payloads : Array[String] = @qc.samples(200).filter(s => {
     !s.contains("\n") && !s.contains("\r")
@@ -183,8 +169,6 @@ async test "prop: scan_sse_event recovers formatted payloads" {
 
 ///|
 test "sse_event_verdict: opening keepalive with empty data is skipped" {
-  // Some legacy servers open every SSE stream with `data:` (empty) + `id:` +
-  // `retry:` before the first real payload.
   @debug.assert_eq(sse_event_verdict(Some(""), Some("0")), Skip)
   @debug.assert_eq(sse_event_verdict(Some("  "), None), Skip)
 }
@@ -199,10 +183,7 @@ test "sse_event_verdict: real payloads pass through verbatim" {
 
 ///|
 test "sse_event_verdict: heartbeat with id is skipped, bare EOF ends" {
-  // A dispatched comment-only heartbeat carries the id but no data lines —
-  // that is not end-of-stream.
   @debug.assert_eq(sse_event_verdict(None, Some("evt-2")), Skip)
-  // (None, None) is the scan's EOF shape.
   @debug.assert_eq(sse_event_verdict(None, None), Eof)
 }
 

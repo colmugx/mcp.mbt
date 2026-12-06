@@ -1,8 +1,4 @@
 ///|
-/// Property-based tests for the header-value codec. Random inputs come from
-/// `@qc`; a failure raises with the shrunk counterexample.
-
-///|
 test "prop: encode_header_value roundtrips through sentinel decode" {
   @qc.check((s : String) => {
     let encoded = @transport.encode_header_value(s)
@@ -27,8 +23,6 @@ test "prop: base64 codec is lossless over UTF-8 bytes" {
 
 ///|
 test "prop: encoded header values are always transmittable" {
-  // Whatever the input, the encoder's output must be usable as a header
-  // value: legal charset and no leading/trailing whitespace.
   @qc.check((s : String) => {
     let enc = @transport.encode_header_value(s)
     @transport.is_valid_header_characters(enc) &&

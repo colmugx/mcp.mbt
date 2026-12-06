@@ -1,7 +1,3 @@
-///| Resource Registry Tests
-
-///| ResourceRegistry basic functionality
-
 ///|
 test "ResourceRegistry::ResourceRegistry creates empty registry" {
   let registry = ResourceRegistry::ResourceRegistry()

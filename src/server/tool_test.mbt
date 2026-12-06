@@ -1,7 +1,3 @@
-///| Tool Trait Unit Tests
-
-///| Comprehensive tests for Tool trait and ToolResult
-
 ///|
 test "ToolResult and ContentBlock constructors smoke" {
   let text = @server.ToolResult::text("Success")
@@ -36,7 +32,6 @@ test "ToolResult and ContentBlock constructors smoke" {
 }
 
 ///|
-/// Helper Function Tests
 test "get_string extracts, rejects missing/wrong-type/non-object" {
   match @server.get_string(Json::object({ "name": "MoonBit" }), "name") {
     Ok(name) => @debug.assert_eq(name, "MoonBit")
@@ -110,12 +105,7 @@ test "get_optional_string extracts, maps null/missing to None, rejects wrong-typ
   }
 }
 
-///| =====================================================
-
-///| Example: Complete Tool Implementation
-
 ///|
-/// =====================================================
 struct EchoTool {}
 
 ///|
@@ -158,7 +148,6 @@ async test "example: complete tool implementation with EchoTool" {
   @debug.assert_eq(@tool.Tool::name(tool), "echo")
   @debug.assert_eq(@tool.Tool::description(tool), "Echo back the input text")
 
-  // Test execution
   let args = Json::object({ "text": "Hello, MCP!" })
   let result = @tool.Tool::execute(
     tool,
@@ -182,7 +171,6 @@ async test "example: complete tool implementation with EchoTool" {
 async test "example: tool with error handling" {
   let tool = EchoTool::{ }
 
-  // Missing argument
   let args = Json::object({})
   let result = @tool.Tool::execute(
     tool,

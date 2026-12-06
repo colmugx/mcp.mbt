@@ -49,8 +49,6 @@ test "server cache defaults fill absent hints independently" {
 ///|
 test "server rejects invalid public metadata numeric fields before serializing a success" {
   let server = MCPServer::MCPServer("test", "1")
-  // Typed records cannot even hold a fractional ttl; the wire-level invalid
-  // spellings (negative, fractional, non-finite) are rejected pre-serialization.
   let result = @types.ToolResult::text("done")
   let result = {
     ..result,
@@ -78,8 +76,6 @@ test "server rejects invalid public metadata numeric fields before serializing a
     assert_false(json_has(response, "result"))
   }
   for ttl_ms in ["1.5", "-1", "0.30000000000000000000001", "9007199254740992.5"] {
-    // The preserving parser keeps every literal, so boundary spellings reach
-    // the typed decoder instead of being rounded away by the core parser.
     let wire = @validation.parse_json(
       "{\"content\":[],\"ttlMs\":" + ttl_ms + "}",
     )

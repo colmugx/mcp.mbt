@@ -1,9 +1,4 @@
-///| Server and Registry Integration Tests
-
-///| Tests for MCPServer and ToolRegistry (simplified)
-
 ///|
-/// MCPServer Tests
 test "MCPServer::MCPServer creates server with name and version" {
   let server = MCPServer::MCPServer("test-server", "1.0.0")
   @debug.assert_eq(server.name, "test-server")
@@ -74,12 +69,7 @@ test "MCPServer tool metadata is stored correctly" {
   @debug.assert_eq(tool_entry.input_schema, schema)
 }
 
-///| =====================================================
-
-///| ToolRegistry Tests
-
 ///|
-/// =====================================================
 test "ToolRegistry::ToolRegistry creates empty registry" {
   let registry = ToolRegistry::ToolRegistry()
   @debug.assert_eq(registry.list_tools().length(), 0)
@@ -162,16 +152,10 @@ test "ToolRegistry::list_tools includes all metadata" {
   @debug.assert_eq(tool.input_schema, schema)
 }
 
-///| =====================================================
-
-///| Example: Complete Server Setup
-
 ///|
-/// =====================================================
 test "example: register multiple tools and verify" {
   let server = MCPServer::MCPServer("multi-tool-server", "1.0.0")
 
-  // Register multiple tools
   server.register_tool(
     "tool_a",
     "Tool A description",
@@ -197,19 +181,15 @@ test "example: register multiple tools and verify" {
     },
   )
 
-  // Verify server metadata
   @debug.assert_eq(server.name, "multi-tool-server")
   @debug.assert_eq(server.version, "1.0.0")
 
-  // Verify all tools are registered
   @debug.assert_eq(server.registry.list_tools().length(), 3)
 
-  // Verify tool order is preserved
   @debug.assert_eq(server.registry.list_tools()[0].name, "tool_a")
   @debug.assert_eq(server.registry.list_tools()[1].name, "tool_b")
   @debug.assert_eq(server.registry.list_tools()[2].name, "tool_c")
 
-  // Verify list_tools returns correct metadata
   let tools = server.registry.list_tools()
   @debug.assert_eq(tools.length(), 3)
   @debug.assert_eq(tools[0].name, "tool_a")
@@ -242,12 +222,10 @@ test "example: server with complex schemas" {
     },
   )
 
-  // Verify schema is preserved
   let tool = server.registry.list_tools()[0]
   @debug.assert_eq(tool.name, "search")
   @debug.assert_eq(tool.description, Some("Search with complex parameters"))
 
-  // Verify schema structure
   match tool.input_schema {
     Object(map) => {
       match map.get("type") {
@@ -266,14 +244,6 @@ test "example: server with complex schemas" {
     _ => panic()
   }
 }
-
-///| =====================================================
-
-///| Auth Builder Tests
-
-///| =====================================================
-// with_auth tests moved to server_io_wbtest.mbt (gated native+wasm:
-// AuthConfig aborts on js / wasm-gc).
 
 ///|
 test "decoded request envelope preserves string parser semantics" {

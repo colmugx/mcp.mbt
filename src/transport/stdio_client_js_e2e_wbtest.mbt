@@ -1,12 +1,4 @@
 ///|
-/// js-only integration tests for the real StdioClientTransport
-/// (stdio_client_js.mbt): spawn a real `node -e` NDJSON echo child and
-/// drive start → send → receive → graceful close (stdin EOF → exit 0).
-/// These tests spawn processes; keep generous timeouts, no tight timing.
-
-///|
-/// NDJSON echo child: echoes every non-empty line back to stdout and
-/// exits 0 when stdin reaches EOF.
 let echo_script : String =
   #|let buf = ''
   #|process.stdin.on('data', (d) => {
@@ -21,8 +13,6 @@ let echo_script : String =
   #|process.stdin.on('end', () => process.exit(0))
 
 ///|
-/// The node binary running this very test (works under `moon test
-/// --target js` without PATH assumptions).
 extern "js" fn node_exec_path() -> String =
   #| () => globalThis.process.execPath
 
@@ -40,8 +30,6 @@ async test "e2e/stdio: stdio client: send/receive round-trip and graceful close"
       Some(Some(line)) => inspect(line, content=request)
       _ => fail("expected echo line, got EOF or timeout")
     }
-    // Capture the pre-registered exit promise before close() clears it,
-    // then verify the graceful close: stdin EOF -> child exit code 0.
     let exit = transport.exit
     transport.close()
     match exit {
@@ -61,7 +49,6 @@ async test "e2e/stdio: stdio client: state contract after close and on invalid u
     cmd=node_exec_path(),
     args=["-e", echo_script],
   )
-  // close before start: no child, no crash
   transport.close()
   match @async.with_timeout_opt(1000, async fn() { transport.receive() }) {
     Some(None) => ()
@@ -73,7 +60,6 @@ async test "e2e/stdio: stdio client: state contract after close and on invalid u
   } noraise {
     _ => fail("send after close must raise InvalidState")
   }
-  // send before start on a live transport
   let fresh = StdioClientTransport::StdioClientTransport(cmd=node_exec_path())
   try fresh.send("{}") catch {
     @types.InvalidState(_) => ()
@@ -81,7 +67,6 @@ async test "e2e/stdio: stdio client: state contract after close and on invalid u
   } noraise {
     _ => fail("send before start must raise InvalidState")
   }
-  // invalid JSON-RPC payload on a started transport
   @async.with_task_group(group => fresh.start(group))
   try fresh.send("not-json") catch {
     @types.WriteError(_) => ()
@@ -90,7 +75,6 @@ async test "e2e/stdio: stdio client: state contract after close and on invalid u
     _ => fail("invalid JSON-RPC message must raise WriteError")
   }
   fresh.close()
-  // double start on a live transport
   let twice = StdioClientTransport::StdioClientTransport(cmd=node_exec_path(), args=[
     "-e", echo_script,
   ])
@@ -105,12 +89,6 @@ async test "e2e/stdio: stdio client: state contract after close and on invalid u
 }
 
 ///|
-/// Group cancellation must terminate the child: a member task raising fails
-/// the whole group, which cancels the spawned watchdog; the watchdog then
-/// performs the graceful close (stdin EOF + 5s kill timer) and blocks until
-/// the child is really gone, so `with_task_group` returns with no leaked
-/// child process. Echo child stays alive forever without stdin EOF, so the
-/// only way its exit promise can settle is the watchdog's intervention.
 async test "e2e/stdio: stdio client: task group cancellation terminates the child" {
   let transport = StdioClientTransport::StdioClientTransport(
     cmd=node_exec_path(),
@@ -124,8 +102,6 @@ async test "e2e/stdio: stdio client: task group cancellation terminates the chil
           @async.sleep(300)
           raise @types.InvalidState("cancel the group on purpose")
         })
-        // Park the main task; the group failure tears it down with the
-        // rest of the group, triggering the watchdog's cleanup path.
         @async.sleep(8000)
       })
       false
@@ -139,8 +115,6 @@ async test "e2e/stdio: stdio client: task group cancellation terminates the chil
     Some(false) => fail("group finished without the expected cancellation")
     None => fail("group teardown hung past 8s (watchdog deadlocked?)")
   }
-  // The child is really gone: its pre-registered exit promise has settled
-  // (code 0 = graceful stdin-EOF exit; -1 = killed by the 5s timer).
   match transport.exit {
     Some(promise) =>
       match @async.with_timeout_opt(5000, async fn() { promise.wait() }) {
@@ -156,10 +130,6 @@ async test "e2e/stdio: stdio client: task group cancellation terminates the chil
 }
 
 ///|
-/// A child that exits on its own (nonzero code included) ends the watchdog
-/// normally: the task completes without failing the group, and the group
-/// tears down cleanly. Exit-code semantics belong to receive()'s EOF
-/// handling, not to the watchdog.
 async test "e2e/stdio: stdio client: self-exiting child ends the watchdog without failing the group" {
   let transport = StdioClientTransport::StdioClientTransport(
     cmd=node_exec_path(),
@@ -170,8 +140,6 @@ async test "e2e/stdio: stdio client: self-exiting child ends the watchdog withou
       @async.with_timeout_opt(8000, async fn() {
         @async.with_task_group(group => {
           transport.start(group)
-          // Park past the child's self-exit: the finished watchdog must
-          // neither fail nor hang the group at teardown.
           @async.sleep(1000)
         })
         true
@@ -194,9 +162,6 @@ async test "e2e/stdio: stdio client: self-exiting child ends the watchdog withou
 
 ///|
 test "legacy dummy StdioTransport constructs without abort" {
-  // connect_*_legacy wraps a Legacy client in a dummy StdioTransport that is
-  // never used for I/O; the constructor must not abort on js or every
-  // initialize-era server fallback crashes the process.
   let dummy = StdioTransport::StdioTransport()
   inspect(dummy.closed, content="false")
 }

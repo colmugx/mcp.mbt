@@ -1,11 +1,4 @@
-///| Transport Layer Unit Tests
-
-///| Tests for Transport implementations and validation
-/// (I/O transport construction tests live in transport_io_test.mbt, which is
-/// gated to native/wasm — on js those transports are abort stubs.)
-
 ///|
-/// JSON-RPC Validation Tests
 test "validate_jsonrpc_message accepts valid request" {
   let message = "{\"jsonrpc\":\"2.0\",\"method\":\"test\",\"id\":1}"
   try @transport.validate_jsonrpc_message(message) catch {
@@ -90,12 +83,7 @@ test "validate_jsonrpc_message rejects message without method/result/error" {
   }
 }
 
-///| =====================================================
-
-///| HttpClientTransport Auth Tests
-
 ///|
-/// =====================================================
 test "HttpClientTransport::HttpClientTransport without auth_token" {
   let transport = @transport.HttpClientTransport::HttpClientTransport(
     "http://localhost:4240/mcp",

@@ -1,13 +1,4 @@
-///| Transport I/O construction tests — native/wasm only.
-/// On js, StdioTransport/HttpTransport/StdioClientTransport are abort stubs
-/// (see unimplemented_js.mbt), so these tests are gated by moon.pkg targets.
-
-///| =====================================================
-
-///| StdioTransport Tests
-
 ///|
-/// =====================================================
 test "StdioTransport::StdioTransport creates unclosed transport" {
   let transport = @transport.StdioTransport::StdioTransport()
   @debug.assert_eq(transport.closed, false)
@@ -43,12 +34,7 @@ async test "StdioTransport::send raises InvalidState on closed transport" {
   }
 }
 
-///| =====================================================
-
-///| HttpTransport Tests
-
 ///|
-/// =====================================================
 test "HttpTransport::HttpTransport with defaults" {
   let transport = @transport.HttpTransport::HttpTransport()
   @debug.assert_eq(transport.port, 4240)
@@ -84,7 +70,6 @@ test "HttpTransport::HttpTransport with custom port and endpoint" {
 ///|
 test "HttpTransport::close is no_op" {
   let transport = @transport.HttpTransport::HttpTransport()
-  // Should not panic or raise error
   transport.close()
   ()
 }
@@ -128,27 +113,16 @@ async test "HttpTransport routes out-of-order responses by JSON-RPC id" {
   @debug.assert_eq(reply_a.get(), response_a)
 }
 
-///| =====================================================
-
-///| AnyTransport Enum Tests
-
 ///|
-/// =====================================================
 test "AnyTransport::close dispatches correctly" {
   let stdio = @transport.StdioTransport::StdioTransport()
   let any_transport = @transport.AnyTransport::Stdio(stdio)
 
-  // Should not panic
   any_transport.close()
   ()
 }
 
-///| =====================================================
-
-///| AuthConfig Tests
-
 ///|
-/// =====================================================
 test "AuthConfig::AuthConfig returns a trusted principal or authentication failure" {
   let config = @transport.AuthConfig::AuthConfig(
     authenticate=fn(token) {
