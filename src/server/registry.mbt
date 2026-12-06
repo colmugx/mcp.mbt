@@ -20,15 +20,18 @@ struct ToolRegistry {
 
 ///|
 fn ToolRegistry::ToolRegistry() -> ToolRegistry {
+  let (tools, sorted_definitions, sorted_definition_jsons) = (Map([]), [], [])
+  let (sorted_definition_jsons_valid, sorted_definitions_valid) = (true, true)
+  let (cached_list_result, last_list_req, last_list_resp) = ("", "", "")
   {
-    tools: Map([]),
-    sorted_definitions: [],
-    sorted_definition_jsons: [],
-    sorted_definition_jsons_valid: true,
-    sorted_definitions_valid: true,
-    cached_list_result: "",
-    last_list_req: "",
-    last_list_resp: "",
+    tools,
+    sorted_definitions,
+    sorted_definition_jsons,
+    sorted_definition_jsons_valid,
+    sorted_definitions_valid,
+    cached_list_result,
+    last_list_req,
+    last_list_resp,
   }
 }
 

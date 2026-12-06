@@ -38,9 +38,9 @@ pub async fn AnyTransport::receive_decoded(self : Self) -> (String, Json)? {
   match self {
     HttpClient(t) => t.receive_decoded()
     _ =>
-      self.receive().map(raw => {
-        (raw, @validation.parse_json(raw) catch { _ => Json::null() })
-      })
+      self
+      .receive()
+      .map(raw => (raw, @validation.parse_json(raw) catch { _ => Json::null() }))
   }
 }
 

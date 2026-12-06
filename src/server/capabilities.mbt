@@ -21,16 +21,20 @@ fn S::supported_subscription_filter(
   s : Self,
   req : SubscriptionFilter,
 ) -> SubscriptionFilter {
+  let tools_list_changed = req.tools_list_changed && s.tools_are_enabled()
+  let resources_list_changed = req.resources_list_changed &&
+    s.resources_are_enabled()
+  let prompts_list_changed = req.prompts_list_changed && s.prompts_are_enabled()
+  let resource_subscriptions = if s.resources_are_enabled() {
+    req.resource_subscriptions.copy()
+  } else {
+    []
+  }
   {
-    tools_list_changed: req.tools_list_changed && s.tools_are_enabled(),
-    resources_list_changed: req.resources_list_changed &&
-    s.resources_are_enabled(),
-    prompts_list_changed: req.prompts_list_changed && s.prompts_are_enabled(),
-    resource_subscriptions: if s.resources_are_enabled() {
-      req.resource_subscriptions.copy()
-    } else {
-      []
-    },
+    tools_list_changed,
+    resources_list_changed,
+    prompts_list_changed,
+    resource_subscriptions,
   }
 }
 
