@@ -8,9 +8,7 @@ fn validation_call(name : String, arguments : Json?) -> String {
       "io.modelcontextprotocol/clientCapabilities": {},
     },
   }
-  if arguments is Some(value) {
-    params["arguments"] = value
-  }
+  let _ = if arguments is Some(value) { params["arguments"] = value }
   (
     {
       "jsonrpc": "2.0",

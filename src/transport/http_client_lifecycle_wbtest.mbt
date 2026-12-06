@@ -28,7 +28,6 @@ async test "HTTP queue receive preserves runtime cancellation rather than report
     })
     @async.sleep(1)
     receiver.cancel()
-    ignore(receiver.wait())
-    assert_true(cancelled.val)
+    ignore((ignore(receiver.wait()), assert_true(cancelled.val)))
   })
 }

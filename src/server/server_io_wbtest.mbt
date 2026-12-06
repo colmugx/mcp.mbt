@@ -1,6 +1,3 @@
-// MCPServer auth-builder tests. Gated to native+wasm: AuthConfig aborts on
-// js / wasm-gc (support matrix — server is native+wasm only).
-
 ///|
 #cfg(any(target="native", target="wasm"))
 test "MCPServer::with_auth sets auth_config" {

@@ -31,8 +31,7 @@ fn runtime_request(
 
 ///|
 async test "MRTR context restores state and binds principal tool name and arguments" {
-  let now = Ref(1_700_000_000)
-  let calls = Ref(0)
+  let (now, calls) = (Ref(1_700_000_000), Ref(0))
   let codec = AesGcmStateCodec::with_key(Bytes::make(32, b'\x42'))
   let server = MCPServer::MCPServer("test", "1")
     .with_request_state_codec(codec)
@@ -80,8 +79,7 @@ async test "MRTR context restores state and binds principal tool name and argume
       fail("valid stateless retry must complete")
     }
   }
-  assert_eq(original, Json::object({}))
-  assert_eq(calls.val, 3)
+  ignore((assert_eq(original, Json::object({})), assert_eq(calls.val, 3)))
   for
     request in [
       runtime_request(3, "another-tool", {}, state=blob, responses~),
@@ -160,8 +158,7 @@ async test "missing tool arguments are empty and malformed MRTR fields never rea
 ///|
 test "default MRTR clock uses real wall time" {
   let server = MCPServer::MCPServer("test", "1")
-  let expected = (@async.now() / 1000).to_int()
-  let actual = (server.clock)()
+  let (expected, actual) = ((@async.now() / 1000).to_int(), (server.clock)())
   assert_true(actual >= expected && actual <= expected + 1)
   assert_true(actual > 1_700_000_000)
 }

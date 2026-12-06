@@ -4,9 +4,7 @@ fn directory_test_request(uri : String, cursor~ : String? = None) -> String {
     "_meta": valid_request_meta(),
     "uri": Json::string(uri),
   }
-  if cursor is Some(value) {
-    params.set("cursor", Json::string(value))
-  }
+  let _ = if cursor is Some(value) { params.set("cursor", Json::string(value)) }
   Json::object({
     "jsonrpc": "2.0",
     "id": 1,

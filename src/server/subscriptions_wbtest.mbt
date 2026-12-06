@@ -1,19 +1,11 @@
-///| subscriptions/listen tests (white-box)
-///
-/// Verifies the acknowledgment shape, filter parsing, and that change
-/// notifications route to the right subscription stream tagged with the
-/// subscription id.
-
 ///|
-/// Build a SubscriptionRequest with a toolsListChanged filter.
 fn tools_filter() -> SubscriptionFilter {
   { ..SubscriptionFilter::empty(), tools_list_changed: true, }
 }
 
 ///|
 test "subscriptions: acknowledged carries subscriptionId and agreed filter" {
-  let id = @types.RequestId::Int(7)
-  let filter = tools_filter()
+  let (id, filter) = (@types.RequestId::Int(7), tools_filter())
   let ack = subscriptions_acknowledged_str(id, filter)
   let json = @json.parse(ack) catch { _ => panic() }
   if json is Object(obj) {
@@ -33,7 +25,6 @@ test "subscriptions: acknowledged carries subscriptionId and agreed filter" {
             )
           _ => panic()
         }
-        // toolsListChanged agreed; the other fields absent.
         match p.get("notifications") {
           Some(Object(n)) =>
             assert_eq(n.get("toolsListChanged"), Some(Json::boolean(true)))
@@ -70,18 +61,14 @@ test "subscriptions: parse_subscription_filter reads all fields" {
 #cfg(not(target="wasm-gc"))
 async test "subscriptions: notify_tools_list_changed routes to matching stream" {
   let server = MCPServer::MCPServer("test", "1.0.0")
-  // Stand up a fake reply queue (as stdio transport uses).
   let reply_queue : @aqueue.Queue[String] = @aqueue.Queue(
     kind=@aqueue.Kind::Unbounded,
   )
-  // Register a subscription with id "1" and a tools-list filter.
   server.subscriptions.set(
     @types.RequestId::Int(1).key(),
     test_subscription(tools_filter(), reply_queue, "1"),
   )
-  // Trigger a tools-list-changed notification.
   server.notify_tools_list_changed()
-  // The first message on the queue should be the tagged notification.
   let msg = reply_queue.try_get() catch { _ => panic() }
   match msg {
     Some(json_str) => {
@@ -118,7 +105,6 @@ async test "subscriptions: non-matching filter receives no notification" {
   let reply_queue : @aqueue.Queue[String] = @aqueue.Queue(
     kind=@aqueue.Kind::Unbounded,
   )
-  // Subscribe only to prompts-list-changed.
   server.subscriptions.set(
     @types.RequestId::Int(2).key(),
     test_subscription(
@@ -127,7 +113,6 @@ async test "subscriptions: non-matching filter receives no notification" {
       "2",
     ),
   )
-  // A tools-list-changed notification should NOT land on this stream.
   server.notify_tools_list_changed()
   let msg = reply_queue.try_get() catch { _ => None }
   match msg {
@@ -169,7 +154,6 @@ async test "subscriptions: notify_resource_updated reaches only matching URI sub
     ),
   )
   server.notify_resource_updated("file:///watched")
-  // Sub 1 receives the update, tagged with its subscription id.
   let msg_a = sub_a.try_get() catch { _ => None }
   match msg_a {
     Some(json_str) => {
@@ -198,7 +182,6 @@ async test "subscriptions: notify_resource_updated reaches only matching URI sub
     }
     None => panic()
   }
-  // Sub 2 (different URI) receives nothing.
   let msg_b = sub_b.try_get() catch { _ => None }
   match msg_b {
     Some(_) => panic()

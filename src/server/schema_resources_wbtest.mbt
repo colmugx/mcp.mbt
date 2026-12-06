@@ -34,8 +34,7 @@ async test "tool schema resources: owned remote anchors, dialects and atomic rep
     input,
     output_schema=output,
   )
-  let calls = Ref(0)
-  let result = Ref((1 : Json))
+  let (calls, result) = (Ref(0), Ref((1 : Json)))
   let server = MCPServer::MCPServer("test", "1").tool_definition(
     definition,
     (_, _) => {

@@ -50,7 +50,6 @@ test "tool list cache invalidates on insertion and replacement" {
   })
   let first = registry.list_tools()
   assert_eq(first.map(fn(tool) { tool.name }), ["a", "z"])
-  // The caller can mutate the returned array without affecting future lists.
   first.push(first[0])
   assert_eq(registry.list_tools().map(fn(tool) { tool.name }), ["a", "z"])
   registry.register("m", "third", { "type": "object" }, fn(_, _) {
@@ -93,7 +92,6 @@ test "tool wire JSON cache follows registrations and replacements" {
   caller_array.push(Json::null())
   assert_eq(registry.list_tool_jsons(), after_replace)
   assert_eq(registry.list_tool_jsons()[0], after_replace[0])
-  // Previously materialized snapshots still contain the earlier description.
   guard expected[0] is { "description": String(description), .. } else {
     fail("expected old tool description")
   }

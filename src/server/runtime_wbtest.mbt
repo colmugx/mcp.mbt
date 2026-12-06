@@ -1,5 +1,3 @@
-///| Server runtime white-box tests
-
 ///|
 test "parse_request_message accepts formatted JSON-RPC requests" {
   let message = "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/list\"\n}"
@@ -29,9 +27,6 @@ test "parse_request_message parse error responds without id member" {
     Err(response) => {
       let json = @json.parse(response) catch { _ => panic() }
       if json is Object(obj) {
-        // JSON-RPC: id is null/absent on parse error; MCP forbids null,
-        // so the member must be omitted (a fixed id like 0 would collide
-        // with real id-0 requests).
         assert_true(obj.get("id") is None)
         match obj.get("error") {
           Some(Object(err)) =>
@@ -50,7 +45,6 @@ test "parse_request_message parse error responds without id member" {
 
 ///|
 test "parse_request_message structural error responds without id member" {
-  // Valid JSON, but no `method`: InvalidRequest (-32600), still no id.
   match parse_request_message("{\"jsonrpc\":\"2.0\",\"id\":0}") {
     Ok(_) => panic()
     Err(response) => {
@@ -110,8 +104,6 @@ async test "server runtime distinguishes notifications from null ids and invalid
 
 ///|
 test "check_protocol_version covers listen-style params without _meta" {
-  // `subscriptions/listen` requests reach the same entry check via
-  // handle_server_request; a filter payload without _meta is malformed.
   let params = Json::object({
     "notifications": Json::array([
       Json::string("notifications/tools/list_changed"),
@@ -137,7 +129,6 @@ test "check_protocol_version covers listen-style params without _meta" {
         }
         _ => panic()
       }
-      // The error echoes the request id when one is known.
       if json is Object(obj) {
         match obj.get("id") {
           Some(Number(n, ..)) => assert_eq(n.to_int(), 5)

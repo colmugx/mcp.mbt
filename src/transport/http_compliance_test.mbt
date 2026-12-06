@@ -1,11 +1,4 @@
-///| HTTP Transport Compliance Test
-
 ///|
-
-///| Verifies the HTTP transport conforms to MCP Streamable HTTP spec.
-
-///|
-/// Helper: parse JSON string
 fn parse(json : String) -> Json {
   @json.parse(json) catch {
     _ => panic()
@@ -13,7 +6,6 @@ fn parse(json : String) -> Json {
 }
 
 ///|
-/// Helper: get field as string
 fn jstr(json : Json, field : String) -> String {
   if json is Object(obj) {
     match obj.get(field) {
@@ -26,7 +18,6 @@ fn jstr(json : Json, field : String) -> String {
 }
 
 ///|
-/// Helper: check has field
 fn jhas(json : Json, field : String) -> Bool {
   if json is Object(obj) {
     obj.get(field) is Some(_)
@@ -36,7 +27,6 @@ fn jhas(json : Json, field : String) -> Bool {
 }
 
 ///|
-/// Helper: get field as Json
 fn _jget(json : Json, field : String) -> Json {
   if json is Object(obj) {
     match obj.get(field) {
@@ -48,12 +38,7 @@ fn _jget(json : Json, field : String) -> Json {
   }
 }
 
-///| =====================================================
-
-///| Base64 Sentinel Encoding
-
 ///|
-/// =====================================================
 test "compliance: base64 sentinel round-trips UTF-8 values" {
   let cases = [
     "us-west1", "Hello, 世界", " padded ", "line1\nline2", "=?base64?literal?=",
@@ -109,12 +94,7 @@ test "compliance: valid header characters rejects CR/LF and controls" {
   assert_false(@transport.is_valid_header_characters("a\u0000b"))
 }
 
-///| =====================================================
-
-///| SSE Response Classification
-
 ///|
-/// =====================================================
 test "compliance: classify_jsonrpc_message detects notifications and final responses" {
   let notif = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}"
   let single_response = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
@@ -147,12 +127,7 @@ test "compliance: sse_event_line frames JSON payload" {
   )
 }
 
-///| =====================================================
-
-///| Request/Notification & Protocol Version Validation
-
 ///|
-/// =====================================================
 test "compliance: is_notification recognizes notification bodies" {
   let notif = @json.parse("{\"jsonrpc\":\"2.0\",\"method\":\"x\"}") catch {
     _ => null
@@ -166,8 +141,6 @@ test "compliance: is_notification recognizes notification bodies" {
 
 ///|
 test "compliance: unsupported_protocol_version_error carries -32022 data" {
-  // Probe-shaped body without an id: the response must omit `id` (JSON-RPC
-  // allows omission when the id is unreadable/absent).
   let body = @transport.unsupported_protocol_version_error(
     "2025-03-26",
     body="{\"jsonrpc\":\"2.0\",\"method\":\"probe\"}",
@@ -250,8 +223,6 @@ test "compliance: invalid_params_error echoes request id (-32602)" {
 
 ///|
 test "compliance: error bodies omit id when the request body has none" {
-  // Unparseable bodies (parse-level rejection) and id-less bodies both
-  // leave the error response without an id.
   assert_false(
     jhas(
       parse(
@@ -300,20 +271,13 @@ test "compliance: request_id_from_body reads string, number and missing ids" {
   }
 }
 
-///| =====================================================
-
-///| Origin Policy (DNS rebinding prevention)
-
 ///|
-/// =====================================================
 test "compliance: origin_allowed matches configured allowlist exactly" {
   let allow : Array[String]? = Some([
     "https://app.example.com", "http://localhost:3000",
   ])
   assert_true(@transport.origin_allowed("https://app.example.com", allow))
   assert_true(@transport.origin_allowed("http://localhost:3000", allow))
-  // The allowlist replaces, not extends, the default: no substring or
-  // default-loopback bypass, and the port is part of the origin.
   assert_false(
     @transport.origin_allowed("https://app.example.com.evil.com", allow),
   )
@@ -351,12 +315,7 @@ test "compliance: origin_allowed fails closed on malformed origins" {
   assert_false(@transport.origin_allowed("http://user@127.0.0.1", None))
 }
 
-///| =====================================================
-
-///| Client x-mcp-header Extraction
-
 ///|
-/// =====================================================
 test "compliance: extract_argument_value walks path and converts primitives" {
   let body = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"t\",\"arguments\":{\"region\":\"us-west1\",\"count\":42,\"ok\":true,\"skip\":null,\"nested\":{\"x\":\"deep\"}}}}"
   @debug.assert_eq(
