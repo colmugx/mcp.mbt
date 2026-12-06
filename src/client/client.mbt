@@ -752,8 +752,8 @@ pub async fn MCPClient::list_tools(
           "' due to invalid x-mcp-header schema: " +
           r,
         )
-      }
     }
+  }
   let _ = if s.transport is AnyT::HttpClient(t) {
     t.set_tool_header_schemas(schemas)
   }
@@ -942,7 +942,7 @@ pub fn MCPClient::on_elicitation(
   capabilities? : ElicitC,
 ) -> Self {
   let ec = capabilities.unwrap_or(
-    s.capabilities.elicitation.unwrap_or(ElicitationCapabilities::new(form={})),
+    s.capabilities.elicitation.unwrap_or(ElicitC::new(form={})),
   )
   {
     ..s.with_caps({ ..s.capabilities, elicitation: Some(ec), }),

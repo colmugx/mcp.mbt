@@ -269,13 +269,7 @@ async fn S::handle_parsed_request(
     } else {
       Map([])
     }
-    Ctx::new(
-      req.id,
-      meta~,
-      principal?,
-      cancellation_token~,
-      progress_reporter?,
-    )
+    Ctx::new(req.id, meta~, principal?, cancellation_token~, progress_reporter?)
   }
   match req.method_name {
     "server/discover" => handle_discover(s, req.id)

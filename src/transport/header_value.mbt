@@ -32,8 +32,8 @@ pub fn looks_like_sentinel(v : String) -> Bool {
 ///|
 pub fn is_header_safe(v : String) -> Bool {
   let _ = if v.is_empty() { return true }
-  let _ = if v.get_char(0) is Some(' ' | '\t') ||
-    v.get_char(v.length() - 1) is Some(' ' | '\t') {
+  let _ = if v.get_char(0) is Some(' ' | '	') ||
+    v.get_char(v.length() - 1) is Some(' ' | '	') {
     return false
   }
   is_valid_header_characters(v) && !looks_like_sentinel(v)
