@@ -1,7 +1,3 @@
-///| Prompt Registry Tests
-
-///| PromptRegistry basic functionality
-
 ///|
 test "PromptRegistry::PromptRegistry creates empty registry" {
   let registry = PromptRegistry::PromptRegistry()

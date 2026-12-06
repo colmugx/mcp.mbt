@@ -27,18 +27,12 @@ pub(all) struct ParamDef {
   type_ : String
   required : Bool
 }
-pub fn ParamDef::equal(Self, Self) -> Bool
-pub fn ParamDef::not_equal(Self, Self) -> Bool
-pub fn ParamDef::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ToolCallOutcome {
   Complete(@types.ToolResult)
   InputRequired(input_requests~ : Map[String, @types.InputRequestEntry], state~ : @json.Json)
 }
-pub fn ToolCallOutcome::equal(Self, Self) -> Bool
-pub fn ToolCallOutcome::not_equal(Self, Self) -> Bool
-pub fn ToolCallOutcome::to_repr(Self) -> @debug.Repr
 
 // Type aliases
 pub using @types {type ToolResult}

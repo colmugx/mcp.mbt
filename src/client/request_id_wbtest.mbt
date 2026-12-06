@@ -18,8 +18,7 @@ async test "response routing isolates string ids and adjacent integers beyond bi
   let queues : Array[@aqueue.Queue[RoutedResponse]] = []
   for id in ids {
     let queue : @aqueue.Queue[RoutedResponse] = @aqueue.Queue(kind=Unbounded)
-    client.response_map.set(id.key(), queue)
-    queues.push(queue)
+    ignore((client.response_map.set(id.key(), queue), queues.push(queue)))
   }
   transport.pending_responses.put(
     (
@@ -82,8 +81,7 @@ async test "raw requests reject invalid ids and canonical duplicates before tran
   }
   assert_true(client.request_cancellations.is_empty())
   assert_true(client.response_map.is_empty())
-  let key = @types.RequestId::Int(42).key()
-  let cancelled = Ref(false)
+  let (key, cancelled) = (@types.RequestId::Int(42).key(), Ref(false))
   client.request_cancellations.set(key, fn(_) { cancelled.val = true })
   try
     client.send_request(
@@ -98,8 +96,7 @@ async test "raw requests reject invalid ids and canonical duplicates before tran
   assert_true(client.request_cancellations.contains(key))
   assert_false(cancelled.val)
   assert_eq(client.cancel_request(@types.RequestId::Int(42)), ())
-  assert_true(cancelled.val)
-  client.request_cancellations.clear()
+  ignore((assert_true(cancelled.val), client.request_cancellations.clear()))
 }
 
 ///|
@@ -138,9 +135,6 @@ test "era probes do not alias large or fractional error codes to modern reserved
 }
 
 ///|
-/// The internal request-id fast path is only used with requests produced by
-/// these SDK builders. Verify the id passed to routing is the wire identity
-/// across methods and the largest supported Int32 id.
 test "typed request builders carry matching JSON-RPC ids" {
   let meta : Json = {
     "io.modelcontextprotocol/protocolVersion": @types.ProtocolVersion,

@@ -1,14 +1,8 @@
 ///|
-/// A legacy MCP exchange is a single request followed by a receive on the same
-/// transport. Concurrent callers must never read the underlying stdio pipe at
-/// the same time: MoonBit async's PipeRead allows only one outstanding reader.
 extern "js" fn legacy_test_node_path() -> String =
   #| () => globalThis.process.execPath
 
 ///|
-/// Delay each echo so that two requests overlap unless the client explicitly
-/// serializes the entire send/receive exchange (serializing writes alone is
-/// insufficient). Each response is exactly the received JSON-RPC request.
 let legacy_delayed_echo_script : String =
   #|let pending = '';
   #|process.stdin.on('data', (chunk) => {
@@ -45,8 +39,6 @@ async test "legacy stdio serializes concurrent send_raw calls and preserves resp
       () => client.send_raw(first_request),
       allow_failure=true,
     )
-    // The first request has entered read_until and is waiting for the child.
-    // Before the fix, the second concurrent receive hit PipeRead's guard!.
     @async.sleep(25)
     let second = group.spawn(
       () => client.send_raw(second_request),

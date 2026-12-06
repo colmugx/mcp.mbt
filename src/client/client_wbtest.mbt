@@ -1,6 +1,4 @@
 ///|
-/// Fixed `_meta` used by request-builder tests below. Kept stable so the
-/// expected JSON snapshots remain deterministic.
 fn test_meta() -> Json {
   build_request_meta("test-client", "1.0.0", @types.ClientCapabilities::new())
 }
@@ -75,8 +73,6 @@ test "build_tools_call_request_json rejects non-object arguments" {
     _ => fail("expected non-object arguments to be rejected")
   }
 }
-
-///|
 
 ///|
 test "build_resources_list_request format" {
@@ -186,20 +182,16 @@ test "mrtr: build_retry_request attaches inputResponses and requestState with ne
   let retry = build_retry_request(original, 99, responses, Some("blob"))
   let json = @json.parse(retry) catch { _ => panic() }
   if json is Object(obj) {
-    // New id assigned
     assert_eq(obj.get("id"), Some(Json::number(99.0)))
     let params = match obj.get("params") {
       Some(Object(p)) => p
       _ => panic()
     }
-    // Original params preserved
     assert_eq(params.get("name"), Some(Json::string("get_weather")))
-    // inputResponses attached
     match params.get("inputResponses") {
       Some(Object(r)) => assert_true(r.contains("login"))
       _ => panic()
     }
-    // requestState echoed
     assert_eq(params.get("requestState"), Some(Json::string("blob")))
   } else {
     panic()
@@ -223,8 +215,6 @@ test "build_subscriptions_listen_request includes enabled channels only" {
       Some(Object(p)) => p
       _ => panic()
     }
-    // `notifications` is a boolean opt-in object (SubscriptionFilter), with
-    // only the enabled channels present.
     let notifications = match params.get("notifications") {
       Some(Object(n)) => n
       _ => panic()
@@ -235,8 +225,6 @@ test "build_subscriptions_listen_request includes enabled channels only" {
       Some(Json::boolean(true)),
     )
     assert_eq(notifications.contains("promptsListChanged"), false)
-    // `resourceSubscriptions` nests inside `notifications` and is omitted
-    // when empty.
     assert_eq(notifications.contains("resourceSubscriptions"), false)
     assert_eq(params.contains("resourceSubscriptions"), false)
   } else {
@@ -403,8 +391,6 @@ test "x-mcp-header: rejects annotation at root schema" {
   }
 }
 
-/// === completion/complete result parsing (A7) ===
-
 ///|
 test "parse_completion_result reads nested completion object" {
   let result = @json.parse(
@@ -433,15 +419,13 @@ test "parse_completion_result with optional fields omitted" {
   } noraise {
     r => {
       @debug.assert_eq(r.values.length(), 0)
-      assert_eq(r.total, None)
-      assert_eq(r.has_more, None)
+      ignore((assert_eq(r.total, None), assert_eq(r.has_more, None)))
     }
   }
 }
 
 ///|
 test "parse_completion_result rejects missing completion object" {
-  // Top-level values (the pre-2026-07-28 layout) must no longer parse.
   let result = @json.parse("{\"values\":[\"red\"],\"total\":1}") catch {
     _ => panic()
   }
@@ -464,8 +448,6 @@ test "parse_completion_result rejects non-object completion" {
   }
 }
 
-/// === cancel_request transport gating (A9a) ===
-
 ///|
 async test "cancel_request rejects an HTTP id not owned by this client" {
   let transport = @transport.AnyTransport::HttpClient(
@@ -481,13 +463,10 @@ async test "cancel_request rejects an HTTP id not owned by this client" {
   }
 }
 
-/// === RequestId JSON serialization (A9e) ===
-
 ///|
 test "RequestId::to_json_string escapes control characters as valid JSON" {
   @debug.assert_eq(@types.RequestId::Str("plain").to_json_string(), "\"plain\"")
   @debug.assert_eq(@types.RequestId::Int(42).to_json_string(), "42")
-  // \b, \f and other control chars < 0x20 must round-trip as valid JSON.
   let raw = "a\b\f\u{0001}z"
   let encoded = @types.RequestId::Str(raw).to_json_string()
   let reparsed = @json.parse(encoded) catch { _ => panic() }
@@ -496,8 +475,7 @@ test "RequestId::to_json_string escapes control characters as valid JSON" {
 
 ///|
 test "structured tools/call builder matches the wire format" {
-  let meta = test_meta()
-  let wire = "{\"nested\":{\"flag\":true}}"
+  let (meta, wire) = (test_meta(), "{\"nested\":{\"flag\":true}}")
   let expected = @validation.parse_json(
     build_tools_call_request(42, "echo", meta, arguments=wire),
   ) catch {

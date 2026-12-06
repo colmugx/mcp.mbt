@@ -1,10 +1,4 @@
-///| Era-routing connection tests over a raw-socket fake HTTP server.
-/// The fake server records every JSON-RPC method it receives and answers
-/// like a legacy-only (2025-11-25) or modern (2026-07-28) server, so each
-/// test can assert which first message a given era sends.
-
 ///|
-/// Extract the `method` field of a single-line JSON-RPC body; "" when absent.
 fn era_jsonrpc_method(body : String) -> String {
   let json = @json.parse(body) catch { _ => return "" }
   if json is Object(obj) {
@@ -18,10 +12,8 @@ fn era_jsonrpc_method(body : String) -> String {
 }
 
 ///|
-/// Parse `Content-Length` out of an HTTP request head (0 when absent).
 fn era_content_length(head : String) -> Int32 {
-  let lowered = head.to_lower()
-  let marker = "content-length:"
+  let (lowered, marker) = (head.to_lower(), "content-length:")
   let start = match lowered.find(marker) {
     Some(s) => s
     None => return 0
@@ -55,7 +47,6 @@ fn era_http_response(
 }
 
 ///|
-/// Parse a small hex chunk-size line (0 on any parse trouble).
 fn era_hex_size(line : String) -> Int32 {
   let mut n = 0
   for c in line.trim() {
@@ -74,7 +65,6 @@ fn era_hex_size(line : String) -> Int32 {
 }
 
 ///|
-/// Read UTF-8 header text from a TCP connection using the binary core/async API.
 async fn era_tcp_read_until(
   conn : @socket.Tcp,
   delimiter : BytesView,
@@ -86,8 +76,6 @@ async fn era_tcp_read_until(
 }
 
 ///|
-/// Read a chunked request body (the legacy client posts with
-/// `Transfer-Encoding: chunked` instead of `Content-Length`).
 async fn era_read_chunked_body(conn : @socket.Tcp) -> String {
   let parts : Array[String] = []
   while true {
@@ -96,9 +84,7 @@ async fn era_read_chunked_body(conn : @socket.Tcp) -> String {
       None => break
     }
     let size = era_hex_size(size_line)
-    if size == 0 {
-      break
-    }
+    let _ = if size == 0 { break }
     let data : Bytes? = Some(conn.read_exactly(size)) catch { _ => None }
     let data = match data {
       Some(d) => d
@@ -111,11 +97,6 @@ async fn era_read_chunked_body(conn : @socket.Tcp) -> String {
 }
 
 ///|
-/// Answer one POST per connection like an era-specific server:
-/// - legacy-only: `initialize` succeeds, `server/discover` gets a 422
-///   "expect initialize" rejection (the classic 2025-11-25 server behavior);
-/// - modern: `server/discover` succeeds with capabilities.
-/// Notifications get 202. Every non-empty method is recorded in `methods`.
 async fn era_fake_handle_conn(
   conn : @socket.Tcp,
   legacy_only : Bool,
@@ -136,9 +117,7 @@ async fn era_fake_handle_conn(
     ""
   }
   let rpc_method = era_jsonrpc_method(body)
-  if rpc_method != "" {
-    methods.push(rpc_method)
-  }
+  let _ = if rpc_method != "" { methods.push(rpc_method) }
   let response : String = match rpc_method {
     "initialize" =>
       era_http_response(
@@ -162,7 +141,6 @@ async fn era_fake_handle_conn(
 }
 
 ///|
-/// Serve connections sequentially until the task is cancelled.
 async fn era_fake_server(
   server : @socket.TcpServer,
   legacy_only : Bool,
@@ -213,8 +191,6 @@ async test "e2e/http: era=Legacy connect_http sends initialize first, never disc
 
 ///|
 async test "e2e/http: era=Modern connect_http: legacy fallback forbidden, modern ok" {
-  // Legacy-only server: the 422 probe rejection must surface as an error
-  // naming the era=Modern prohibition and the original 422 cause.
   let legacy_server = try! @socket.TcpServer::TcpServer(
     @socket.Addr::parse("127.0.0.1:47362"),
     reuse_addr=true,
@@ -244,7 +220,6 @@ async test "e2e/http: era=Modern connect_http: legacy fallback forbidden, modern
     }
     server_task.cancel()
   })
-  // Modern server: era=Modern connects through the probe as usual.
   let modern_server = try! @socket.TcpServer::TcpServer(
     @socket.Addr::parse("127.0.0.1:47363"),
     reuse_addr=true,
@@ -279,7 +254,6 @@ async test "e2e/http: era=Modern connect_http: legacy fallback forbidden, modern
 
 ///|
 async test "e2e/http: era default matches Auto: probe modern, fall back on legacy" {
-  // No era passed on a modern server: probe + modern backend (现状).
   let modern_server = try! @socket.TcpServer::TcpServer(
     @socket.Addr::parse("127.0.0.1:47364"),
     reuse_addr=true,
@@ -326,7 +300,6 @@ async test "e2e/http: era default matches Auto: probe modern, fall back on legac
     }
     server_task.cancel()
   })
-  // No era passed on a legacy-only server: silent fallback preserved (现状).
   let legacy_server = try! @socket.TcpServer::TcpServer(
     @socket.Addr::parse("127.0.0.1:47365"),
     reuse_addr=true,
@@ -408,11 +381,6 @@ async test "e2e/http: MCPHost::connect_http passes era through" {
 }
 
 ///|
-/// Answer like a header-gated streamable-HTTP server (the lody shape): the
-/// `server/discover` probe is rejected with a plain JSON-RPC "method not
-/// found" over HTTP 200 — the standard-server signal that triggers the legacy
-/// fallback — while `initialize` succeeds only when the request carried the
-/// marker header. Every marker sighting is recorded in `marker_seen`.
 async fn era_gate_handle_conn(
   conn : @socket.Tcp,
   marker_seen : Array[Bool],
@@ -485,8 +453,6 @@ async test "e2e/http: legacy fallback carries extra_headers through initialize" 
       error => raise error
     } noraise {
       client => {
-        // The probe rejection (-32601) must have fallen back to the legacy
-        // initialize, and that initialize must have carried the marker.
         assert_true(client.backend is Legacy(_))
         assert_true(marker_seen.length() > 0)
         client.close()

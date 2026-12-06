@@ -84,8 +84,7 @@ async test "e2e/http: MRTR maximum rounds bounds exchanges without a final uncon
       } noraise {
         _ => fail("non-completing MRTR must be bounded")
       }
-      assert_eq(requests.length(), 3)
-      assert_eq(interactions.val, 2)
+      ignore((assert_eq(requests.length(), 3), assert_eq(interactions.val, 2)))
       for index, request in requests {
         guard request
           is {
@@ -178,9 +177,7 @@ async test "e2e/http: error fidelity, forbidden duplex requests and final SSE ow
               )
           }
           conn.write(@utf8.encode(response))
-          if index == 3 {
-            release.get()
-          }
+          let _ = if index == 3 { release.get() }
         }
       })
       for index in 0..<5 {
@@ -250,8 +247,7 @@ async test "e2e/http: registered remote schema contracts and missing capability 
     },
     output_schema={ "$ref": "urn:test:positive" },
   )
-  let calls = Ref(0)
-  let output = Ref((1 : Json))
+  let (calls, output) = (Ref(0), Ref((1 : Json)))
   let sdk = @server.MCPServer::MCPServer("test", "1")
     .tool_definition(
       definition,

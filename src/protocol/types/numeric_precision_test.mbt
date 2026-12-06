@@ -11,8 +11,7 @@ test "exact protocol numbers retain decimal ordering without binary64 rounding" 
     ] {
     let a = @types.JsonNumber::from_literal(left)
     let b = @types.JsonNumber::from_literal(right)
-    assert_true(a.compare(b) < 0)
-    assert_true(b.compare(a) > 0)
+    ignore((assert_true(a.compare(b) < 0), assert_true(b.compare(a) > 0)))
     assert_eq(a.compare(a), 0)
     assert_eq(a.to_json().stringify(), left)
   }

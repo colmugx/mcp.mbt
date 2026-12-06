@@ -1,11 +1,5 @@
-// cancel_request transport-branch tests (A9a) — native+wasm only: they need a
-// Stdio-backed transport (js StdioTransport stub aborts; wasm-gc has none).
-
 ///|
 async test "cancel_request on stdio client takes the send path" {
-  // An unstarted StdioClientTransport still proves the branch: the send is
-  // attempted (transport error surfaces as "Failed to send cancellation")
-  // rather than rejected as unsupported.
   let transport = @transport.AnyTransport::StdioClient(
     @transport.StdioClientTransport::StdioClientTransport(cmd="cat"),
   )
@@ -21,8 +15,6 @@ async test "cancel_request on stdio client takes the send path" {
 
 ///|
 async test "cancel_request on non-client stdio transport is unsupported" {
-  // The server-side Stdio transport is not a client channel: no
-  // notifications/cancelled may be sent on it.
   let transport = @transport.AnyTransport::Stdio(
     @transport.StdioTransport::StdioTransport(),
   )
