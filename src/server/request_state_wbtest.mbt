@@ -1,20 +1,9 @@
-///| requestState AEAD codec tests (white-box)
-///
-/// These exercise the seal/open round-trip and the spec's integrity/replay
-/// controls: tamper detection, expiry, principal binding, and params binding.
-/// A fixed AES key and fixed wall-clock `now` are used for determinism; the
-/// production constructor reads OS entropy via @env.rand and the caller
-/// supplies the real clock.
-
 ///|
 fn fixed_key() -> Bytes {
-  // 32 bytes of a recognizable pattern (not for production use).
   Bytes::make(32, b'\x42')
 }
 
 ///|
-/// Fixed "current time" for tests (unix seconds). Expiry values are
-/// expressed relative to this so tests are clock-independent.
 let test_now : Int32 = 1_700_000_000
 
 ///|
@@ -115,7 +104,6 @@ test "requestState: principal mismatch is rejected" {
     state: Json::object({}),
   }
   let blob = codec.seal(payload, now=test_now)
-  // Different principal on retry.
   let ctx : RequestStateContext = {
     principal: Some("bob"),
     request_method: "tools/call",
@@ -139,7 +127,6 @@ test "requestState: params mismatch is rejected" {
     state: Json::object({}),
   }
   let blob = codec.seal(payload, now=test_now)
-  // Retry with different params.
   let ctx : RequestStateContext = {
     principal: None,
     request_method: "tools/call",
@@ -188,8 +175,7 @@ test "requestState: blob is base64url without standard padding" {
     state: Json::object({}),
   }
   let blob = codec.seal(payload, now=test_now)
-  assert_true(!blob.contains("+"))
-  assert_true(!blob.contains("/"))
+  ignore((assert_true(!blob.contains("+")), assert_true(!blob.contains("/"))))
   assert_true(!blob.contains("="))
 }
 
@@ -205,8 +191,42 @@ test "requestState: base64url round-trip preserves raw bytes" {
 test "requestState: base64url tampered character is rejected" {
   let raw = Bytes::from_array([b'\x00', b'\x01', b'\x02', b'\x03'])
   let encoded = base64url_encode(raw)
-  // Flip a base64url character to an unrelated valid alphabet char.
   let tampered = encoded.replace(old="A", new="B")
   let decoded = base64url_decode(tampered)
   assert_true(decoded != raw)
+}
+
+///|
+test "invariant I2 & I4: canonical_json array nested object equivalence, control chars, and with_title cache invalidation" {
+  let p1 : Json = { "items": [{ "b": 1, "a": 2 }] }
+  let p2 : Json = { "items": [{ "a": 2, "b": 1 }] }
+  assert_eq(params_digest(p1), params_digest(p2))
+  let codec = AesGcmStateCodec::with_key(Bytes::make(32, b'\x11'))
+  let blob = codec.seal(
+    {
+      principal: Some("u\u{01}ser"),
+      expires_at: 100,
+      request_method: "tools/call",
+      params_digest: params_digest(p1),
+      state: { "k": 1 },
+    },
+    now=10,
+  )
+  assert_true(
+    codec.open(
+      blob,
+      {
+        principal: Some("u\u{01}ser"),
+        request_method: "tools/call",
+        params: p2,
+      },
+      now=10,
+    )
+    is Some(_),
+  )
+  let s1 = MCPServer("srv", "1.0").with_tools()
+  ignore(handle_tools_list(s1, RequestId::Int(1)))
+  let s2 = s1.with_title("NewTitle").with_description("NewDesc")
+  let r2 = handle_tools_list(s2, RequestId::Int(2))
+  assert_true(r2.contains("NewTitle") && r2.contains("NewDesc"))
 }

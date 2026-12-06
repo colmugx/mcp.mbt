@@ -369,7 +369,7 @@ async fn S::handle_subscriptions_listen(
   req : JsonRpcRequest,
   reply : QStr,
   scope~ : String = "",
-  cancellation_token~ : Tok = no_cancel,
+  cancellation_token~ : Tok = Tok::new(),
 ) -> Unit {
   cancellation_token.throw_if_cancelled()
   let requested = parse_subscription_filter(req.params) catch {
@@ -512,7 +512,7 @@ async fn S::handle_server_request(
   group : @async.TaskGroup,
   scope~ : String = "",
   principal? : Principal,
-  cancellation_token~ : Tok = no_cancel,
+  cancellation_token~ : Tok = Tok::new(),
 ) -> Unit {
   let parsed = @validation.parse_json(req.message) catch {
     _ => {
