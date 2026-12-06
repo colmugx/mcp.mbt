@@ -1,90 +1,77 @@
 ///|
-fn sampling_blocks(
-  content : @types.SamplingContent,
-) -> Array[@types.SamplingContentBlock] {
-  match content {
-    Single(block) => [block]
-    Multiple(blocks) => blocks
-  }
-}
-
-///|
 fn sampling_tool_ids(
-  message : @types.SamplingMessage,
-) -> (Set[String], Set[String]) raise @types.MCPError {
-  let uses : Set[String] = Set([])
-  let results : Set[String] = Set([])
-  let blocks = sampling_blocks(message.content)
-  for block in blocks {
-    match block {
-      ToolUse(tool) => {
-        if message.role != @types.Assistant || uses.contains(tool.id) {
+  m : @types.SamplingMessage,
+) -> (Set[String], Set[String]) raise Err {
+  let (uses, res) : (Set[String], Set[String]) = (Set([]), Set([]))
+  let bs = match m.content {
+    Single(b) => [b]
+    Multiple(bs) => bs
+  }
+  for b in bs {
+    match b {
+      ToolUse(t) => {
+        let _ = if m.role != @types.Assistant || uses.contains(t.id) {
           raise @types.InvalidParams(
             "Sampling tool uses require assistant role and distinct ids",
           )
         }
-        uses.insert(tool.id)
+        uses.insert(t.id)
       }
-      ToolResult(tool) => {
-        if message.role != @types.User || results.contains(tool.tool_use_id) {
+      ToolResult(t) => {
+        let _ = if m.role != @types.User || res.contains(t.tool_use_id) {
           raise @types.InvalidParams(
             "Sampling tool results require user role and distinct toolUseIds",
           )
         }
-        results.insert(tool.tool_use_id)
+        res.insert(t.tool_use_id)
       }
       _ => ()
     }
   }
-  if !results.is_empty() && results.length() != blocks.length() {
+  let _ = if !res.is_empty() && res.length() != bs.length() {
     raise @types.InvalidParams(
       "Sampling tool-result messages must contain only tool results",
     )
   }
-  (uses, results)
+  (uses, res)
 }
 
 ///|
-/// Validate complete tool exchanges before invoking a sampling handler.
 pub fn check_sampling_request(
-  request : Json,
-) -> @types.CreateMessageRequest raise @types.MCPError {
-  let request = @types.CreateMessageRequest::from_json(request)
+  req : Json,
+) -> @types.CreateMessageRequest raise Err {
+  let req = @types.CreateMessageRequest::from_json(req)
   let mut pending : Set[String] = Set([])
-  for message in request.messages {
-    let (uses, results) = sampling_tool_ids(message)
-    if results.length() != pending.length() ||
-      !results.iter().all(id => pending.contains(id)) {
+  for m in req.messages {
+    let (uses, res) = sampling_tool_ids(m)
+    let _ = if res.length() != pending.length() ||
+      !res.iter().all(id => pending.contains(id)) {
       raise @types.InvalidParams(
         "Sampling tool uses must be immediately followed by exactly matching tool results",
       )
     }
     pending = uses
   }
-  if !pending.is_empty() {
+  let _ = if !pending.is_empty() {
     raise @types.InvalidParams("Sampling history has unresolved tool uses")
   }
-  request
+  req
 }
 
 ///|
-/// Validate the response against the tool-selection policy of its request.
-pub fn check_sampling_response(
-  request : Json,
-  response : Json,
-) -> Unit raise @types.MCPError {
-  let request = check_sampling_request(request)
-  let response = @types.CreateMessageResult::from_json(response)
+pub fn check_sampling_response(req : Json, resp : Json) -> Unit raise Err {
+  let req = check_sampling_request(req)
+  let resp = @types.CreateMessageResult::from_json(resp)
   let (uses, _) = sampling_tool_ids(
-    @types.SamplingMessage::new(response.role, response.content),
+    @types.SamplingMessage::new(resp.role, resp.content),
   )
-  let has_tool_use = !uses.is_empty()
-  match request.tool_choice {
-    Some({ mode: Some(Required), .. }) if !has_tool_use =>
+  let has = !uses.is_empty()
+  match req.tool_choice {
+    Some({ mode: Some(Required), .. }) if !has =>
       raise @types.InvalidParams(
         "Sampling toolChoice.required requires tool_use content",
       )
-    Some({ mode: Some(Disabled), .. }) if has_tool_use =>
+    Some({ mode: Some(Disabled), .. }) if has =>
       raise @types.InvalidParams(
         "Sampling toolChoice.none forbids tool_use content",
       )

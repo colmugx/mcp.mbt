@@ -1,6 +1,7 @@
 ///|
-/// An owned compile-once plan. Unsupported schemas fail registration rather
-/// than advertising constraints the runtime cannot enforce.
+type Err = @types.MCPError
+
+///|
 pub struct CompiledSchema {
   priv plan : @schema.Schema
 }
@@ -11,70 +12,65 @@ pub fn CompiledSchema::compile(
   label : String,
   resources? : Map[String, Json],
   base_uri? : String,
-) -> CompiledSchema raise @types.MCPError {
+) -> CompiledSchema raise Err {
   let plan = @schema.Schema::compile(document, resources?, base_uri?) catch {
-    error =>
-      raise @types.InvalidParams("Cannot compile " + label + ": \{Repr(error)}")
+    e => raise @types.InvalidParams("Cannot compile " + label + ": \{Repr(e)}")
   }
   { plan, }
 }
 
 ///|
-pub fn CompiledSchema::check_input(
-  self : CompiledSchema,
-  value : Json,
-) -> Unit raise @types.MCPError {
-  self.check(value, "inputSchema", false)
+pub fn CompiledSchema::check_input(s : Self, v : Json) -> Unit raise Err {
+  s.check(v, "inputSchema", false)
 }
 
 ///|
-pub fn CompiledSchema::check_output(
-  self : CompiledSchema,
-  value : Json,
-) -> Unit raise @types.MCPError {
-  self.check(value, "outputSchema", true)
+pub fn CompiledSchema::check_output(s : Self, v : Json) -> Unit raise Err {
+  s.check(v, "outputSchema", true)
+}
+
+///|
+fn schema_err(m : String, out : Bool) -> Err {
+  if out {
+    @types.InternalError(m)
+  } else {
+    @types.InvalidParams(m)
+  }
 }
 
 ///|
 fn CompiledSchema::check(
-  self : CompiledSchema,
-  value : Json,
+  s : Self,
+  v : Json,
   label : String,
-  output : Bool,
-) -> Unit raise @types.MCPError {
-  let valid = self.plan.valid(value) catch {
+  out : Bool,
+) -> Unit raise Err {
+  let valid = s.plan.valid(v) catch {
     @schema.EvaluationError::DepthLimit(_)
     | @schema.EvaluationError::InvalidNumber(..)
-    | @schema.NumericError::InvalidNumber => {
-      let message = label +
-        ": instance exceeds the supported depth or numeric representation budget"
-      if output {
-        raise @types.InternalError(message)
-      } else {
-        raise @types.InvalidParams(message)
-      }
-    }
-    error => raise @types.InternalError(label + " evaluation failed: \{error}")
+    | @schema.NumericError::InvalidNumber =>
+      raise schema_err(
+        label +
+        ": instance exceeds the supported depth or numeric representation budget",
+        out,
+      )
+    e => raise @types.InternalError(label + " evaluation failed: \{e}")
   }
-  if valid {
-    return
+  let _ = if valid { return }
+  let faults = s.plan.faults(v) catch {
+    e => raise @types.InternalError(label + " diagnostics failed: \{e}")
   }
-  let faults = self.plan.faults(value) catch {
-    error => raise @types.InternalError(label + " diagnostics failed: \{error}")
-  }
-  guard faults.get(0) is Some(fault) else {
+  guard faults.get(0) is Some(f) else {
     raise @types.InternalError(label + ": boolean/diagnostic disagreement")
   }
-  let message = label +
+  raise schema_err(
+    label +
     " mismatch at " +
-    fault.instance_path +
+    f.instance_path +
     " (" +
-    fault.keyword +
+    f.keyword +
     "): " +
-    fault.message
-  if output {
-    raise @types.InternalError(message)
-  } else {
-    raise @types.InvalidParams(message)
-  }
+    f.message,
+    out,
+  )
 }

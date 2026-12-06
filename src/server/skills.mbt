@@ -1,11 +1,11 @@
 ///|
-fn MCPServer::skills_are_enabled(self : MCPServer) -> Bool {
-  self.resources_are_enabled() && !self.skill_entries.is_empty()
+fn S::skills_are_enabled(s : Self) -> Bool {
+  s.resources_are_enabled() && !s.skill_entries.is_empty()
 }
 
 ///|
-fn valid_skill_path(path : String) -> Bool {
-  lexmatch path {
+fn valid_skill_path(p : String) -> Bool {
+  lexmatch p {
     re"^([A-Za-z0-9_.\-]+/)*[.]{1,2}(/[A-Za-z0-9_.\-]+)*$" => false
     re"^[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$" => true
     _ => false
@@ -13,169 +13,144 @@ fn valid_skill_path(path : String) -> Bool {
 }
 
 ///|
-fn valid_skill_name(name : String) -> Bool {
-  name.length() <= 64 && name =~ re"^[a-z0-9]+(-[a-z0-9]+)*$"
+fn valid_skill_name(n : String) -> Bool {
+  n.length() <= 64 && n =~ re"^[a-z0-9]+(-[a-z0-9]+)*$"
 }
 
 ///|
-/// Publish a static, UTF-8 skill under skill://<skill_path>/SKILL.md.
-/// Each file tuple is (relative path, MIME type, text). The caller supplies
-/// the complete parsed SKILL.md YAML frontmatter as JSON, unchanged.
-/// The exact UTF-8 bytes served by resources/read are hashed for the manifest.
-/// Optional relative directories declare empty directories as well.
-pub fn MCPServer::with_skill(
-  self : MCPServer,
+pub fn S::with_skill(
+  s : Self,
   skill_path : String,
   frontmatter : Json,
   files : Array[(String, String, String)],
   directories~ : Array[String] = [],
-) -> MCPServer raise @types.MCPError {
-  guard frontmatter
-    is { "name": String(name), "description": String(description), .. } else {
+) -> Self raise Err {
+  guard frontmatter is { "name": String(name), "description": String(desc), .. } else {
     raise @types.InvalidParams(
       "Skill frontmatter requires name and description",
     )
   }
-  if !valid_skill_name(name) ||
-    description == "" ||
-    description.length() > 1024 ||
+  let _ = if !valid_skill_name(name) ||
+    desc == "" ||
+    desc.length() > 1024 ||
     !valid_skill_path(skill_path) ||
     !(skill_path == name || skill_path.has_suffix("/" + name)) {
     raise @types.InvalidParams("Invalid skill name, path or description")
   }
-  if files.length() > 512 || directories.length() > 512 {
+  let _ = if files.length() > 512 || directories.length() > 512 {
     raise @types.InvalidParams("Skill exceeds 512 files")
   }
   let root = "skill://" + skill_path + "/"
   let uri = root + "SKILL.md"
-  if self.skill_entries.contains(uri) {
+  let _ = if s.skill_entries.contains(uri) {
     raise @types.InvalidParams("Skill already registered: " + uri)
   }
-  let directory_defs : Map[String, @types.ResourceDefinition] = Map([])
-  collect_skill_directories(skill_path[:], "skill://", directory_defs)
-  for path in directories {
-    guard valid_skill_path(path) else {
-      raise @types.InvalidParams("Invalid skill directory: " + path)
+  let dir_defs : Map[String, ResourceDefinition] = Map([])
+  collect_skill_directories(skill_path[:], "skill://", dir_defs)
+  for p in directories {
+    guard valid_skill_path(p) else {
+      raise @types.InvalidParams("Invalid skill directory: " + p)
     }
-    collect_skill_directories(path[:], root, directory_defs)
+    collect_skill_directories(p[:], root, dir_defs)
   }
-  let manifest : Array[Json] = []
-  let seen : Map[String, Unit] = Map([])
-  let mut total = 0
-  for (path, mime_type, text) in files {
-    let file_uri = root + path
-    if !valid_skill_path(path) ||
-      seen.contains(path) ||
-      self.resource_registry.resources.contains(file_uri) {
-      raise @types.InvalidParams("Invalid or duplicate skill file: " + path)
+  let (manifest, seen) : (Array[Json], Map[String, Unit]) = ([], Map([]))
+  let mut tot = 0
+  for item in files {
+    let (p, mt, text) = item
+    let f_uri = root + p
+    let _ = if !valid_skill_path(p) ||
+      seen.contains(p) ||
+      s.resource_registry.resources.contains(f_uri) {
+      raise @types.InvalidParams("Invalid or duplicate skill file: " + p)
     }
-    guard mime_type != "inode/directory" else {
+    guard mt != "inode/directory" else {
       raise @types.InvalidParams("Skill file cannot have directory MIME type")
     }
-    lexmatch path {
-      (re"/[^/]+$", before=parent) =>
-        collect_skill_directories(parent, root, directory_defs)
+    lexmatch p {
+      (re"/[^/]+$", before=par) =>
+        collect_skill_directories(par, root, dir_defs)
       _ => ()
     }
-    seen.set(path, ())
-    let bytes = @utf8.encode(text)
-    if bytes.length() > 16777216 - total {
+    seen[p] = ()
+    let bs = @utf8.encode(text)
+    let _ = if bs.length() > 16777216 - tot {
       raise @types.InvalidParams("Skill exceeds 16 MiB")
     }
-    total = total + bytes.length()
-    manifest.push(@types.SkillResource::from_bytes(file_uri, bytes).to_json())
+    tot += bs.length()
+    manifest.push(SkillResource::from_bytes(f_uri, bs).to_json())
   }
-  if !seen.contains("SKILL.md") {
+  let _ = if !seen.contains("SKILL.md") {
     raise @types.InvalidParams("Skill requires SKILL.md")
   }
-  // A file and a directory cannot occupy the same URI.
-  for (path, _, _) in files {
-    guard !directory_defs.contains(root + path) else {
-      raise @types.InvalidParams("File conflicts with skill directory: " + path)
+  for item in files {
+    let _ = if dir_defs.contains(root + item.0) {
+      raise @types.InvalidParams(
+        "File conflicts with skill directory: " + item.0,
+      )
     }
   }
-  for directory_uri, _ in directory_defs {
-    match self.resource_registry.resources.get(directory_uri) {
-      Some(existing) if existing.definition.mime_type != Some("inode/directory") =>
-        raise @types.InvalidParams(
-          "Directory conflicts with existing resource: " + directory_uri,
-        )
-      _ => ()
+  for d_uri, _ in dir_defs {
+    let _ = if s.resource_registry.resources.get(d_uri) is Some(ex) &&
+      ex.definition.mime_type != Some("inode/directory") {
+      raise @types.InvalidParams(
+        "Directory conflicts with existing resource: " + d_uri,
+      )
     }
   }
-  let entry = @types.Skill::from_json({
+  let entry = Skill::from_json({
     "uri": uri,
     "frontmatter": frontmatter,
     "resources": Json::array(manifest),
   })
-  // Validate the entire tree before mutating either registry.
-  for directory_uri, definition in directory_defs {
-    if !self.resource_registry.resources.contains(directory_uri) {
+  for d_uri, def in dir_defs {
+    if !s.resource_registry.resources.contains(d_uri) {
       ignore(
-        self.resource_definition(definition, (_context, _params) => {
-          Err(
-            @types.InvalidParams(
-              "Use resources/directory/read for " + directory_uri,
-            ),
-          )
+        s.resource_definition(def, (_, _) => {
+          Err(@types.InvalidParams("Use resources/directory/read for " + d_uri))
         }),
       )
     }
   }
-  for (path, mime_type, text) in files {
-    let file_uri = root + path
-    let file_name = if path == "SKILL.md" { name } else { path }
-    let file_description = if path == "SKILL.md" { description } else { "" }
-    let mime_type = if path == "SKILL.md" { "text/markdown" } else { mime_type }
+  for item in files {
+    let (p, mt, text) = item
+    let f_uri = root + p
+    let fnm = if p == "SKILL.md" { name } else { p }
+    let fds = if p == "SKILL.md" { desc } else { "" }
+    let fmt = if p == "SKILL.md" { "text/markdown" } else { mt }
     ignore(
-      self.resource(file_uri, file_name, file_description, mime_type, _context => {
-        Ok(@types.ResourceReadResult::text(text, uri=file_uri, mime_type~))
+      s.resource(f_uri, fnm, fds, fmt, _ => {
+        Ok(ResourceReadResult::text(text, uri=f_uri, mime_type=fmt))
       }),
     )
   }
-  self.skill_entries.set(uri, entry)
-  self
+  s.skill_entries[uri] = entry
+  s
 }
 
 ///|
-fn handle_skills_list(
-  server : MCPServer,
-  id : @types.RequestId,
-  params : Json,
-) -> String {
-  guard params is Object(fields) else {
+fn handle_skills_list(server : S, id : RId, params : Json) -> String {
+  guard params is Object(f) else {
     return jsonrpc_error_str(id, -32602, "Expected object params")
   }
-  // The static registry returns the entire catalog in one page.
-  if fields.contains("cursor") {
+  let _ = if f.contains("cursor") {
     return jsonrpc_error_str(id, -32602, "Invalid skills/list cursor")
   }
-  let entries = server.skill_entries.to_array()
-  entries.sort_by(fn(a, b) { a.0.compare(b.0) })
-  jsonrpc_cacheable_success_str(
-    server,
-    id,
-    { "skills": Json::array(entries.map(fn(entry) { entry.1.to_json() })) },
-    60000,
-    "public",
-  )
+  let es = server.skill_entries.to_array()
+  es.sort_by((a, b) => a.0.compare(b.0))
+  pub_list(server, id, "skills", es.map(e => e.1.to_json()))
 }
 
 ///|
-fn handle_skills_get(
-  server : MCPServer,
-  id : @types.RequestId,
-  params : Json,
-) -> String {
+fn handle_skills_get(server : S, id : RId, params : Json) -> String {
   guard extract_json_string(params, "uri") is Some(uri) else {
     return jsonrpc_error_str(id, -32602, "Missing 'uri' parameter")
   }
   match server.skill_entries.get(uri) {
-    Some(skill) =>
+    Some(sk) =>
       jsonrpc_cacheable_success_str(
         server,
         id,
-        { "skill": skill.to_json() },
+        { "skill": sk.to_json() },
         60000,
         "public",
       )

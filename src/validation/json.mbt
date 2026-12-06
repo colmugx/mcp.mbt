@@ -1,74 +1,53 @@
 ///|
-/// Preserve decimal literals at wire boundaries and when constructing schemas.
-/// Core JSON can preserve large integers while still rounding long decimals.
-pub fn parse_json(source : StringView) -> Json raise @types.MCPError {
+pub fn parse_json(source : StringView) -> Json raise Err {
   @schema.parse(source, max_nesting_depth=1024) catch {
-    error => raise @types.ParseError("Invalid JSON: \{Repr(error)}")
+    e => raise @types.ParseError("Invalid JSON: \{Repr(e)}")
   }
 }
 
 ///|
-/// Mathematical JSON equality for metadata headers, without binary64 aliasing.
-pub fn json_equal(left : Json, right : Json) -> Bool {
-  match (left, right) {
+pub fn json_equal(l : Json, r : Json) -> Bool {
+  match (l, r) {
     (Number(_, ..), Number(_, ..)) =>
-      match
-        (
-          @schema.ExactNumber::of_json(left),
-          @schema.ExactNumber::of_json(right),
-        ) {
+      match (@schema.ExactNumber::of_json(l), @schema.ExactNumber::of_json(r)) {
         (Some(a), Some(b)) => a.equal(b) catch { _ => false }
         _ => false
       }
-    (Object(a), Object(b)) => {
-      if a.length() != b.length() {
-        return false
-      }
-      for key, value in a {
-        guard b.get(key) is Some(other) && json_equal(value, other) else {
-          return false
-        }
-      }
-      true
-    }
+    (Object(a), Object(b)) =>
+      a.length() == b.length() &&
+      a.iter().all(kv => b.get(kv.0) is Some(o) && json_equal(kv.1, o))
     (Array(a), Array(b)) => {
-      if a.length() != b.length() {
-        return false
-      }
-      for index, value in a {
-        if !json_equal(value, b[index]) {
-          return false
-        }
+      let _ = if a.length() != b.length() { return false }
+      for i, v in a {
+        let _ = if !json_equal(v, b[i]) { return false }
       }
       true
     }
-    _ => left == right
+    _ => l == r
   }
 }
 
 ///|
-/// Freeze the advertised definition alongside its compiled validators.
-pub fn owned_json(value : Json) -> Json raise @types.MCPError {
-  copy_json(value, 0)
+pub fn owned_json(v : Json) -> Json raise Err {
+  copy_json(v, 0)
 }
 
 ///|
-fn copy_json(value : Json, depth : Int32) -> Json raise @types.MCPError {
-  if depth > 128 {
+fn copy_json(v : Json, d : Int32) -> Json raise Err {
+  let _ = if d > 128 {
     raise @types.InvalidParams(
       "Tool definition exceeds the supported nesting depth",
     )
   }
-  match value {
-    Object(fields) => {
-      let copy : Map[String, Json] = Map([])
-      for key, child in fields {
-        copy[key] = copy_json(child, depth + 1)
+  match v {
+    Object(fs) => {
+      let c : Map[String, Json] = Map([])
+      for k, ch in fs {
+        c[k] = copy_json(ch, d + 1)
       }
-      Json::object(copy)
+      Json::object(c)
     }
-    Array(values) =>
-      Json::array(values.map(value => copy_json(value, depth + 1)))
-    _ => value
+    Array(vs) => Json::array(vs.map(x => copy_json(x, d + 1)))
+    _ => v
   }
 }

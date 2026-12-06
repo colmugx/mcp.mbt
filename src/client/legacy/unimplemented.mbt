@@ -1,8 +1,3 @@
-///| wasm-gc stub — legacy HTTP session transport relies on @http streaming
-/// APIs that moonbitlang/core/async does not ship for this target, so
-/// http_session.mbt is gated out; these abort stubs keep sibling files
-/// (legacy_transport.mbt / legacy_client.mbt) compilable.
-
 ///|
 pub struct LegacyHttpSessionTransport {
   base_url : String
@@ -11,47 +6,46 @@ pub struct LegacyHttpSessionTransport {
 }
 
 ///|
+fn[T] no_legacy_http() -> T {
+  abort("LegacyHttpSessionTransport is not available on wasm-gc target")
+}
+
+///|
 pub fn LegacyHttpSessionTransport::LegacyHttpSessionTransport(
   url~ : String,
   auth_token~ : String = "",
-  extra_headers~ : Array[(String, String)] = [],
-) -> LegacyHttpSessionTransport {
-  ignore(url)
-  ignore(auth_token)
-  ignore(extra_headers)
-  abort("LegacyHttpSessionTransport is not available on wasm-gc target")
+  extra_headers~ : Array[StrPair] = [],
+) -> Self {
+  ignore((url, auth_token, extra_headers))
+  no_legacy_http()
 }
 
 ///|
 pub async fn LegacyHttpSessionTransport::send(
-  self : LegacyHttpSessionTransport,
-  _message : String,
-) -> Unit raise @types.TransportError {
-  ignore(self)
-  abort("LegacyHttpSessionTransport is not available on wasm-gc target")
+  s : Self,
+  m : String,
+) -> Unit raise TransportError {
+  ignore((s, m))
+  no_legacy_http()
 }
 
 ///|
-pub fn LegacyHttpSessionTransport::receive(
-  self : LegacyHttpSessionTransport,
-) -> String? {
-  ignore(self)
-  abort("LegacyHttpSessionTransport is not available on wasm-gc target")
+pub fn LegacyHttpSessionTransport::receive(s : Self) -> String? {
+  ignore(s)
+  no_legacy_http()
 }
 
 ///|
 pub async fn LegacyHttpSessionTransport::send_notification(
-  self : LegacyHttpSessionTransport,
-  _notification : @types.Notification,
-) -> Unit raise @types.TransportError {
-  ignore(self)
-  abort("LegacyHttpSessionTransport is not available on wasm-gc target")
+  s : Self,
+  n : Notification,
+) -> Unit raise TransportError {
+  ignore((s, n))
+  no_legacy_http()
 }
 
 ///|
-pub async fn LegacyHttpSessionTransport::close(
-  self : LegacyHttpSessionTransport,
-) -> Unit {
-  ignore(self)
-  abort("LegacyHttpSessionTransport is not available on wasm-gc target")
+pub async fn LegacyHttpSessionTransport::close(s : Self) -> Unit {
+  ignore(s)
+  no_legacy_http()
 }

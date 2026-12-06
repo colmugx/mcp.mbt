@@ -32,225 +32,175 @@ pub(all) enum ParamKind {
 }
 
 ///|
+fn mk_schema(
+  type_name : String,
+  description : String,
+  properties? : Map[String, JsonSchema],
+  required? : Array[String],
+  items? : JsonSchema,
+) -> JsonSchema {
+  { type_name, description, properties, required, items, default: None, }
+}
+
+///|
 pub fn str_schema(desc~ : String = "") -> JsonSchema {
-  {
-    type_name: "string",
-    description: desc,
-    properties: None,
-    required: None,
-    items: None,
-    default: None,
-  }
+  mk_schema("string", desc)
 }
 
 ///|
 pub fn int_schema(desc~ : String = "") -> JsonSchema {
-  {
-    type_name: "integer",
-    description: desc,
-    properties: None,
-    required: None,
-    items: None,
-    default: None,
-  }
+  mk_schema("integer", desc)
 }
 
 ///|
 pub fn num_schema(desc~ : String = "") -> JsonSchema {
-  {
-    type_name: "number",
-    description: desc,
-    properties: None,
-    required: None,
-    items: None,
-    default: None,
-  }
+  mk_schema("number", desc)
 }
 
 ///|
 pub fn bool_schema(desc~ : String = "") -> JsonSchema {
-  {
-    type_name: "boolean",
-    description: desc,
-    properties: None,
-    required: None,
-    items: None,
-    default: None,
-  }
+  mk_schema("boolean", desc)
 }
 
 ///|
 pub fn arr_schema(item : JsonSchema, desc~ : String = "") -> JsonSchema {
-  {
-    type_name: "array",
-    description: desc,
-    properties: None,
-    required: None,
-    items: Some(item),
-    default: None,
-  }
+  mk_schema("array", desc, items=item)
 }
 
 ///|
 pub fn obj_schema(
   props : Map[String, JsonSchema],
-  required : Array[String],
+  req : Array[String],
   desc~ : String = "",
 ) -> JsonSchema {
-  {
-    type_name: "object",
-    description: desc,
-    properties: Some(props),
-    required: Some(required),
-    items: None,
-    default: None,
-  }
+  mk_schema("object", desc, properties=props, required=req)
 }
 
 ///|
-pub fn JsonSchema::to_json(self : JsonSchema) -> Json {
-  let obj : Map[String, Json] = Default::default()
-  obj["type"] = Json::string(self.type_name)
-  if self.description != "" {
-    obj["description"] = Json::string(self.description)
+pub fn JsonSchema::to_json(s : Self) -> Json {
+  let o : Map[String, Json] = { "type": Json::string(s.type_name) }
+  let _ = if s.description != "" {
+    o["description"] = Json::string(s.description)
   }
-  match self.properties {
-    Some(props) => {
-      let props_obj : Map[String, Json] = Default::default()
-      for name, schema in props {
-        props_obj[name] = schema.to_json()
-      }
-      obj["properties"] = Json::object(props_obj)
+  if s.properties is Some(ps) {
+    let po : Map[String, Json] = Map([])
+    for k, v in ps {
+      po[k] = v.to_json()
     }
-    None => ()
+    o["properties"] = Json::object(po)
   }
-  match self.required {
-    Some(req) =>
-      obj["required"] = Json::array(req.map(fn(s) { Json::string(s) }))
-    None => ()
+  let _ = if s.required is Some(r) {
+    o["required"] = Json::array(r.map(Json::string))
   }
-  match self.items {
-    Some(item) => obj["items"] = item.to_json()
-    None => ()
-  }
-  match self.default {
-    Some(d) => obj["default"] = d
-    None => ()
-  }
-  Json::object(obj)
+  let _ = if s.items is Some(i) { o["items"] = i.to_json() }
+  let _ = if s.default is Some(d) { o["default"] = d }
+  Json::object(o)
 }
 
 ///|
-pub impl Params for String with fn schema() -> JsonSchema {
+pub impl Params for String with fn schema() {
   str_schema(desc="String value")
 }
 
 ///|
-pub impl Params for String with fn from_json(j : Json) -> String raise ToolError {
-  match j {
-    String(s) => s
-    _ => raise ToolError("Expected string")
-  }
+pub impl Params for String with fn from_json(j) {
+  guard j is String(s) else { raise ToolError("Expected string") }
+  s
 }
 
 ///|
-pub impl Params for String with fn to_json(self : String) -> Json {
-  Json::string(self)
+pub impl Params for String with fn to_json(s) {
+  Json::string(s)
 }
 
 ///|
-pub impl Params for Int32 with fn schema() -> JsonSchema {
+pub impl Params for Int32 with fn schema() {
   int_schema(desc="Integer value")
 }
 
 ///|
-pub impl Params for Int32 with fn from_json(j : Json) -> Int32 raise ToolError {
-  match j {
-    Number(n, ..) => n.to_int()
-    _ => raise ToolError("Expected integer")
-  }
+pub impl Params for Int32 with fn from_json(j) {
+  guard j is Number(n, ..) else { raise ToolError("Expected integer") }
+  n.to_int()
 }
 
 ///|
-pub impl Params for Int32 with fn to_json(self : Int32) -> Json {
-  Json::number(self.to_double())
+pub impl Params for Int32 with fn to_json(s) {
+  Json::number(s.to_double())
 }
 
 ///|
-pub impl Params for Double with fn schema() -> JsonSchema {
+pub impl Params for Double with fn schema() {
   num_schema(desc="Number value")
 }
 
 ///|
-pub impl Params for Double with fn from_json(j : Json) -> Double raise ToolError {
-  match j {
-    Number(n, ..) => n
-    _ => raise ToolError("Expected number")
-  }
+pub impl Params for Double with fn from_json(j) {
+  guard j is Number(n, ..) else { raise ToolError("Expected number") }
+  n
 }
 
 ///|
-pub impl Params for Double with fn to_json(self : Double) -> Json {
-  Json::number(self)
+pub impl Params for Double with fn to_json(s) {
+  Json::number(s)
 }
 
 ///|
-pub impl Params for Bool with fn schema() -> JsonSchema {
+pub impl Params for Bool with fn schema() {
   bool_schema(desc="Boolean value")
 }
 
 ///|
-pub impl Params for Bool with fn from_json(j : Json) -> Bool raise ToolError {
-  match j {
-    True => true
-    False => false
-    _ => raise ToolError("Expected boolean")
+pub impl Params for Bool with fn from_json(j) {
+  if j is True {
+    true
+  } else if j is False {
+    false
+  } else {
+    raise ToolError("Expected boolean")
   }
 }
 
 ///|
-pub impl Params for Bool with fn to_json(self : Bool) -> Json {
-  Json::boolean(self)
+pub impl Params for Bool with fn to_json(s) {
+  Json::boolean(s)
 }
 
 ///|
-pub impl[T : Params] Params for Array[T] with fn schema() -> JsonSchema {
+pub impl[T : Params] Params for Array[T] with fn schema() {
   arr_schema(T::schema(), desc="Array of items")
 }
 
 ///|
-pub impl[T : Params] Params for Array[T] with fn from_json(j : Json) -> Array[T] raise ToolError {
-  match j {
-    Array(arr) => arr.map(item => T::from_json(item))
-    _ => raise ToolError("Expected array")
-  }
+pub impl[T : Params] Params for Array[T] with fn from_json(j) {
+  guard j is Array(a) else { raise ToolError("Expected array") }
+  a.map(i => T::from_json(i))
 }
 
 ///|
-pub impl[T : Params] Params for Array[T] with fn to_json(self : Array[T]) -> Json {
-  Json::array(self.map(fn(item) { item.to_json() }))
+pub impl[T : Params] Params for Array[T] with fn to_json(s) {
+  Json::array(s.map(i => i.to_json()))
 }
 
 ///|
-pub impl[T : Params] Params for T? with fn schema() -> JsonSchema {
+pub impl[T : Params] Params for T? with fn schema() {
   T::schema()
 }
 
 ///|
-pub impl[T : Params] Params for T? with fn from_json(j : Json) -> T? raise ToolError {
-  match j {
-    Null => None
-    _ => Some(T::from_json(j))
+pub impl[T : Params] Params for T? with fn from_json(j) {
+  if j is Null {
+    None
+  } else {
+    Some(T::from_json(j))
   }
 }
 
 ///|
-pub impl[T : Params] Params for T? with fn to_json(self : T?) -> Json {
-  match self {
-    Some(v) => v.to_json()
-    None => Json::null()
+pub impl[T : Params] Params for T? with fn to_json(s) {
+  if s is Some(v) {
+    v.to_json()
+  } else {
+    Json::null()
   }
 }
-
-///|
-pub extend JsonSchema with Debug::{to_repr}

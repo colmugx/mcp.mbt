@@ -1,18 +1,17 @@
 ///|
-/// Do not relabel task cancellation as a transport failure: callers need its identity to unwind.
-fn transport_read_error(error : Error, prefix : String) -> Error {
+fn transport_read_error(e : Error, p : String) -> Error {
   if @async.is_being_cancelled() {
-    error
+    e
   } else {
-    @types.ReadError(prefix + error.to_string())
+    @types.ReadError(p + e.to_string())
   }
 }
 
 ///|
-fn transport_write_error(error : Error, prefix : String) -> Error {
+fn transport_write_error(e : Error, p : String) -> Error {
   if @async.is_being_cancelled() {
-    error
+    e
   } else {
-    @types.WriteError(prefix + error.to_string())
+    @types.WriteError(p + e.to_string())
   }
 }
